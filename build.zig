@@ -60,7 +60,6 @@ pub fn dev(b: *std.Build, tools: type) void {
     // The release tier runs the decoders' properties under Zig's fuzzer.
     tools.preflight.addCi(b, p, .{
         .tests = test_step,
-        .portable_tests = true,
         .hardened = .{ .fuzz_step = "test", .tsan_step = "test" },
         .bench = .{
             .programs = &.{.{ .name = "bench", .source = "bench/main.zig" }},

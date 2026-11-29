@@ -20,8 +20,8 @@
             .hash = "shakedown-0.6.0-BR8U4yfuGwDC_l4tgOTpiOpHMqt2muRn6MpO85BLauE-",
         },
         .preflight = .{
-            .url = "git+https://github.com/pedronaugusto/preflight?ref=v0.19.0#07a7727fd77238ddf1890132824a016f4acdc9ce",
-            .hash = "preflight-0.19.0-LX1Zwv4XIADLLXAGSKe2EufM1V8r5MqJI1pml-eJ4FCX",
+            .url = "git+https://github.com/pedronaugusto/preflight#f5a6aaa7ac1960aa7b4136a87cd6a2ce8fac898c",
+            .hash = "preflight-0.19.0-LX1ZwlM0IACX3qSVDjQikXrz5nGcvpTlZKgtilV1XsdH",
         },
     },
 }
