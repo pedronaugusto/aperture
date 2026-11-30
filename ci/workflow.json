@@ -12,5 +12,6 @@
     "x86_64-freebsd",
     "x86_64-netbsd"
   ],
-  "hardened": true
+  "hardened": true,
+  "cross_jobs": 2
 }
