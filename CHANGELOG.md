@@ -5,6 +5,10 @@ All notable changes to aperture are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Pins warp 0.5.1.
+
 ## [0.1.0] - 2026-11-27
 
 ### Added

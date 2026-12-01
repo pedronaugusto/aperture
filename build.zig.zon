@@ -10,18 +10,18 @@
             .hash = "aegis-0.5.0-rsxourRYDgBBm4yeSU1kWElAmUuEXC6qoeZPs_FVLRUs",
         },
         .warp = .{
-            .url = "git+https://github.com/pedronaugusto/warp?ref=v0.5.0#79bfe0cf2ac210a796f9848a1019cc4f2fd73376",
-            .hash = "warp-0.5.0-JASxFfRQMQAIthnbVsia4RT3GfU5N9lDoThHa549XcR-",
+            .url = "git+https://github.com/pedronaugusto/warp?ref=v0.5.1#f84a1b687d93fb6f45292427ad5fcbabbaa0784e",
+            .hash = "warp-0.5.1-JASxFcBdMQDX6fs8eydVVddfgsJRcWLjhSFtWy-nb4I1",
         },
     },
     .dev_dependencies = .{
         .shakedown = .{
-            .url = "git+https://github.com/pedronaugusto/shakedown#b99b768bd4e509b79d47f436772f822e8a74d5f9",
-            .hash = "shakedown-0.6.0-BR8U4yfuGwDC_l4tgOTpiOpHMqt2muRn6MpO85BLauE-",
+            .url = "git+https://github.com/pedronaugusto/shakedown?ref=v0.7.0#a81b600430dbd4cce054dddcc9e3891c5766305a",
+            .hash = "shakedown-0.7.0-BR8U4x-_HAAJ03c9ZbZ-FRzKHw90E5__fF8GWlwwJ8n-",
         },
         .preflight = .{
-            .url = "git+https://github.com/pedronaugusto/preflight#8a3c888cd048ecb522290aa32c96cd6528afd7ca",
-            .hash = "preflight-0.19.0-LX1ZwsJaIAC5FnwruUWz2GcABLrLnIY9MICowqN7t2zY",
+            .url = "git+https://github.com/pedronaugusto/preflight?ref=v0.20.0#e793930d01072c548ecfce29deb6dc101bf42d5a",
+            .hash = "preflight-0.20.0-LX1ZwrIOIQAYbbGAoE3d5N4dQcKhQhiE_32jnhR7rYLG",
         },
     },
 }
