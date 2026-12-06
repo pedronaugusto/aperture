@@ -5,6 +5,10 @@ All notable changes to aperture are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Pins warp 721f1d2, the head of warp 0.5.1 on aegis 0.5.0 that the train releases, so a program on aperture and its dependents links one warp.
+
 ## [0.1.1] - 2026-12-01
 
 ### Changed
