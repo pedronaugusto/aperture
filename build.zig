@@ -69,7 +69,7 @@ pub fn dev(b: *std.Build, tools: type) void {
         },
     });
     // A plain consumer: aperture, warp and aegis, nothing of aperture's development.
-    tools.preflight.addConsumerCheck(b, p, .{ .package = "aperture", .program = p.path("examples/usage.zig"), .packages = &.{ p.dependency("aegis", .{ .target = target, .optimize = optimize }), p.dependency("warp", .{ .target = target, .optimize = optimize }) } });
+    tools.preflight.addConsumerCheck(b, p, .{ .package = "aperture", .program = p.path("examples/usage.zig") });
 }
 
 /// What the benchmark program imports: aperture, as a consumer builds it.
