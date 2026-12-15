@@ -71,7 +71,7 @@ aperture assumes sRGB and hands an ICC profile to the caller.
 
 ## Built with
 
-- [Zig](https://ziglang.org) 0.17.0 and its standard library.
+- [Zig](https://ziglang.org) 0.17.1 and its standard library.
 - [warp](https://github.com/pedronaugusto/warp): zlib both ways, CRC-32, and GIF's LZW.
 - [aegis](https://github.com/pedronaugusto/aegis): ranged dimensions, units, budgets and
   contracts.
