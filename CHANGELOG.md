@@ -9,8 +9,8 @@ All notable changes to aperture are documented here. The format follows
 
 ### Changed
 
-- Pins warp 82b3866, the head of warp 0.5.1 on aegis 0.5.0 that the train releases, so a program on aperture and its dependents links one warp.
-- Development on preflight 6035884 until 0.20.0 is tagged: `ci/workflow.json` drops `cross_jobs`, as 0.20.0's release tier has one cross job, and the consumer check takes its packages from the manifest.
+- Pins warp 449d5f6, the head of warp 0.5.1 on aegis 0.5.0 that the train releases, so a program on aperture and its dependents links one warp.
+- Development on preflight 4352cd2 until 0.20.0 is tagged: `ci/workflow.json` drops `cross_jobs`, as 0.20.0's release tier has one cross job, and the consumer check takes its packages from the manifest.
 - Requires Zig 0.17.1 (`minimum_zig_version`), the family's Zig.
 
 ## [0.1.0] - 2026-11-27
