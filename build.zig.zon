@@ -1,7 +1,7 @@
 .{
     .name = .aperture,
     .version = "0.1.1",
-    .minimum_zig_version = "0.17.0",
+    .minimum_zig_version = "0.17.1",
     .fingerprint = 0xd89691f2b25f626b,
     .paths = .{ "build.zig", "build.zig.zon", "src", "README.md", "CHANGELOG.md", "LICENSE", "LICENSES" },
     .dependencies = .{
@@ -16,12 +16,12 @@
     },
     .dev_dependencies = .{
         .shakedown = .{
-            .url = "git+https://github.com/pedronaugusto/shakedown?ref=v0.7.0#a81b600430dbd4cce054dddcc9e3891c5766305a",
+            .url = "git+https://github.com/pedronaugusto/shakedown#a81b600430dbd4cce054dddcc9e3891c5766305a",
             .hash = "shakedown-0.7.0-BR8U4x-_HAAJ03c9ZbZ-FRzKHw90E5__fF8GWlwwJ8n-",
         },
         .preflight = .{
-            .url = "git+https://github.com/pedronaugusto/preflight#1e4ec0d9e2202c6308496ccc504a69537074f66b",
-            .hash = "preflight-0.20.0-LX1Zwr1GJwD32jNg3ePXDx2nRrRknELS22JUhMw1NAeJ",
+            .url = "git+https://github.com/pedronaugusto/preflight#6035884a07b737574557b51d1e5b39b60ad22d0d",
+            .hash = "preflight-0.20.0-LX1ZwpI4KwCPrj5pSJCAurhg8ZXvYlEPxEtKW-y-bSwo",
         },
     },
 }
