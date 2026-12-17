@@ -10,7 +10,7 @@ All notable changes to aperture are documented here. The format follows
 ### Changed
 
 - Pins warp 4fbe707, warp 0.5.1 on aegis 0.5.0 with its lzma window's fix, the commit preflight's candidate pins, so a program on aperture and its dependents links one warp.
-- Development on preflight f60c6b0 until 0.20.0 is tagged: `ci/workflow.json` drops `cross_jobs`, as 0.20.0's release tier has one cross job, and the consumer check takes its packages from the manifest.
+- Development on preflight e01dad4 until 0.20.0 is tagged: `ci/workflow.json` drops `cross_jobs`, as 0.20.0's release tier has one cross job, and the consumer check takes its packages from the manifest.
 - Requires Zig 0.17.1 (`minimum_zig_version`), the family's Zig.
 
 ## [0.1.0] - 2026-11-27
