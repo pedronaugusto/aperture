@@ -1,4 +1,5 @@
 {
+  "site": {"description": "Image codecs for Zig: PNG (with APNG), JPEG, GIF and WebP decoding, PNG and JPEG encoding, streaming with limits charged up front", "category": "graphics", "license": "MIT AND IJG"},
   "policy": "family",
   "sources": [
     "src"
