@@ -232,6 +232,26 @@ test "fuzz: any bytes and damaged GIFs decode or are refused by name, within the
     try shakedown.check(testing.allocator, files, anyBytes, .{ .cases = 2000, .seed = 0x9f1 });
 }
 
+test "a frame past the canvas is held to the pixel and work limits by its own size, before its pixels are read" {
+    // A 1 by 1 screen and frame, then a frame of 65535 by 65535, its pixel data left out.
+    const file = "GIF89a\x01\x00\x01\x00\x00\x00\x00" ++
+        "\x2C\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00" ++
+        "\x2C\x00\x00\x00\x00\xFF\xFF\xFF\xFF\x00\x08";
+    for ([_]aperture.Limits{ .{ .work = .fromRaw(1_000_000) }, .{ .pixels = .fromRaw(1_000_000) } }) |limits| {
+        var diagnostic: aperture.Diagnostic = .{};
+        var r: std.Io.Reader = .fixed(file);
+        var d = try aperture.gif.Decoder.init(testing.allocator, &r, .{ .limits = limits, .diagnostic = &diagnostic });
+        defer d.deinit();
+        var px: [4]u8 = undefined;
+        const out: aperture.Mutable = .{ .width = d.info().width, .height = d.info().height, .format = .rgba8, .stride = .fromRaw(4), .pixels = &px };
+        _ = (try d.nextFrame(testing.io, out)).?;
+        try testing.expectError(error.TooLarge, d.nextFrame(testing.io, out));
+        try testing.expectEqual(aperture.Diagnostic.Reason.limit, diagnostic.reason);
+        // At the second frame's descriptor.
+        try testing.expectEqual(@as(u64, 28), diagnostic.offset.raw());
+    }
+}
+
 test "a GIF decoder keeps no pointer into the frame of a call that has returned" {
     const header_end = std.mem.find(u8, corpus, "\n\n").?;
     var body = corpus[header_end + 2 ..];

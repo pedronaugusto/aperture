@@ -183,8 +183,9 @@ pub const Decoder = struct {
     /// The next frame composited onto the canvas, written into `out` (the
     /// canvas's size, any format but `indexed8`); its rectangle (clipped
     /// to the canvas, perhaps empty), delay and disposal. Null after the
-    /// last. Each frame's canvas is charged to `Limits.work` before its
-    /// pixels are decoded.
+    /// last. Each frame is held to `Limits.pixels`, and the canvas's pixels
+    /// or its own, the more of them, charged to `Limits.work`, before its
+    /// pixels are decoded: those past the canvas are decoded too.
     pub fn nextFrame(d: *Decoder, io: Io, out: Image.Mutable) ReadError!?Frames.Frame {
         aegis.assert.invariant(out.width.eql(d.width) and out.height.eql(d.height), "a frame is written at the canvas's size");
         if (out.format == .indexed8) return error.Unsupported;
@@ -198,7 +199,9 @@ pub const Decoder = struct {
 
         if (aegis.units.Count(Limits.Frame, u32).fromRaw(d.frame_index).compare(d.options.limits.frames) != .lt) return d.fail(error.TooLarge, .limit, desc.at);
         const canvas_pixels = aegis.units.Count(Limits.Pixel, u64).fromRaw(d.width.raw()).mul(d.height.raw()) catch aegis.assert.never("2^17 by 2^17 pixels fit a u64");
-        d.work.consume(canvas_pixels.raw()) catch return d.fail(error.TooLarge, .limit, desc.at);
+        const own_pixels = aegis.units.Count(Limits.Pixel, u64).fromRaw(desc.x1 - desc.x0).mul(desc.y1 - desc.y0) catch aegis.assert.never("2^16 by 2^16 pixels fit a u64");
+        if (own_pixels.compare(d.options.limits.pixels) == .gt) return d.fail(error.TooLarge, .limit, desc.at);
+        d.work.consume(@max(canvas_pixels.raw(), own_pixels.raw())) catch return d.fail(error.TooLarge, .limit, desc.at);
         if (d.frames == null) {
             try d.charge(Frames.memory(d.width, d.height).raw());
             d.frames = try Frames.init(d.gpa, d.width, d.height);
