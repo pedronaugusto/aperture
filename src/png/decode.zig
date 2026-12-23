@@ -110,8 +110,9 @@ fn parseHeader(_: void, b: []const u8) HeaderError!Header {
     return .{ .width = w, .height = h, .depth = @intCast(depth), .colour = colour, .interlaced = b[12] == 1 };
 }
 
-/// tRNS: the colour taken as transparent, or the palette's alphas (set in
-/// the palette itself). A pixel of that colour decodes as transparent black
+/// tRNS: the colour taken as transparent, its samples the low `depth` bits
+/// of tRNS's (PNG gives the rest no meaning), or the palette's alphas (set
+/// in the palette itself). A pixel of that colour decodes as transparent black
 /// (every sample 0), as Wuffs gives it.
 pub const Key = union(enum) { none, gray: u16, rgb: [3]u16 };
 
@@ -283,6 +284,7 @@ pub const Decoder = struct {
     fn readTransparency(d: *Decoder, c: chunks.Header, seen_plte: bool) InitError!void {
         if (d.seen_trns) return d.chunk.fail(error.Invalid, .png_chunk_order, d.chunk.chunkStart());
         d.seen_trns = true;
+        const mask: u16 = @intCast((@as(u32, 1) << d.header.depth) - 1);
         switch (d.header.colour) {
             .palette => {
                 const entries = d.palette orelse return d.chunk.fail(error.Invalid, .png_chunk_order, d.chunk.chunkStart());
@@ -297,13 +299,13 @@ pub const Decoder = struct {
                 if (c.len != 2) return d.chunk.fail(error.Invalid, .png_chunk_length, d.chunk.chunkStart());
                 var v: [2]u8 = undefined;
                 try d.chunk.data(&v);
-                d.key = .{ .gray = std.mem.readInt(u16, &v, .big) };
+                d.key = .{ .gray = std.mem.readInt(u16, &v, .big) & mask };
             },
             .rgb => {
                 if (c.len != 6) return d.chunk.fail(error.Invalid, .png_chunk_length, d.chunk.chunkStart());
                 var v: [6]u8 = undefined;
                 try d.chunk.data(&v);
-                d.key = .{ .rgb = .{ std.mem.readInt(u16, v[0..2], .big), std.mem.readInt(u16, v[2..4], .big), std.mem.readInt(u16, v[4..6], .big) } };
+                d.key = .{ .rgb = .{ std.mem.readInt(u16, v[0..2], .big) & mask, std.mem.readInt(u16, v[2..4], .big) & mask, std.mem.readInt(u16, v[4..6], .big) & mask } };
             },
             // An image with alpha has no tRNS; one there is read past.
             .gray_alpha, .rgba => {},

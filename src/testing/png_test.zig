@@ -176,6 +176,32 @@ test "pixel data past a band inflates whole into its rows, a cancel checked betw
     try testing.expect(checks >= 2);
 }
 
+test "tRNS's colour key is its samples' low bits, as many as the image's depth" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    // Two pixels, and which of them the key makes clear.
+    const Case = struct { format: aperture.PixelFormat, reduce: bool, pixels: []const u8, depth: u8, key: []const u8, clear: [2]bool };
+    const cases = [_]Case{
+        .{ .format = .gray8, .reduce = true, .pixels = &.{ 255, 0 }, .depth = 1, .key = "\xff\xff", .clear = .{ true, false } },
+        .{ .format = .gray8, .reduce = false, .pixels = &.{ 255, 254 }, .depth = 8, .key = "\x01\xff", .clear = .{ true, false } },
+        .{ .format = .rgb8, .reduce = false, .pixels = &.{ 255, 255, 255, 255, 255, 0 }, .depth = 8, .key = "\xff\xff\xff\xff\xff\xff", .clear = .{ true, false } },
+        // Every bit of a 16-bit sample counts.
+        .{ .format = .gray16, .reduce = false, .pixels = &.{ 0xff, 0x00, 0xff, 0x01 }, .depth = 16, .key = "\x01\xff", .clear = .{ false, true } },
+    };
+    for (cases) |case| {
+        const view: aperture.View = .{ .width = .literal(2), .height = .literal(1), .format = case.format, .stride = case.format.rowBytes(2), .pixels = case.pixels };
+        const plain = try encoded(gpa, view, .{ .reduce = case.reduce });
+        try testing.expectEqual(case.depth, plain[24]);
+        // tRNS before IDAT.
+        const at = std.mem.find(u8, plain, "IDAT").? - 4;
+        const keyed = try std.mem.concat(gpa, u8, &.{ plain[0..at], &.{ 0, 0, 0, @intCast(case.key.len) }, "tRNS", case.key, &.{ 0, 0, 0, 0 }, plain[at..] });
+        fixCrc(keyed, at);
+        const image = try decoded(gpa, keyed, .rgba8, .{});
+        for (case.clear, 0..) |clear, i| try testing.expectEqual(@as(u8, if (clear) 0 else 255), image.pixels[i * 4 + 3]);
+    }
+}
+
 test "decoding allocates nothing it does not free" {
     var prng: std.Random.DefaultPrng = .init(13);
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);

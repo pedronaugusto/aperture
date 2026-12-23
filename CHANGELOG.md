@@ -36,6 +36,8 @@ All notable changes to aperture are documented here. The format follows
   call, and the call after goes on from there. After an error in the pixel data, a cancel in it included, `decode`,
   `readRows` and `nextFrame` give that error again. Pixels are read once: `decode` after them is `Truncated`.
 - PNG: an APNG whose input ends between chunks before the frames acTL declares, without IEND, is `Truncated`.
+- PNG: a tRNS colour key is read by its samples' low bits, as many as the image's bit depth, as PNG has it: a key with
+  higher bits set makes its colour transparent.
 - PNG: `nextFrame` checks for a cancel once per band of an APNG frame's rows as it draws them (`Frames.drawRow`, new, a row
   of `Frames.draw`), and of the canvas's rows as it writes them out, as GIF's and WebP's do.
 
