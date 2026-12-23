@@ -9,6 +9,8 @@ All notable changes to aperture are documented here. The format follows
 
 - `png.Encoder.finish` returns the PNG's length as `aegis.units.Bytes(u64)`, where it returned an `aegis.own.MustUse` of
   it: write `const length = try encoder.finish();` for the `take`, and `_ = try encoder.finish();` for the `acknowledge`.
+- `Frames.draw` takes an `Io` before the frame's rectangle, checks it for a cancel once per band of the frame's rows, and
+  returns `Io.Cancelable!void`: write `try frames.draw(io, rect, ...)` for `frames.draw(rect, ...)`.
 
 ### Fixed
 
@@ -42,8 +44,8 @@ All notable changes to aperture are documented here. The format follows
   higher bits set makes its colour transparent.
 - PNG: `png.encode` with `reduce` writes an `indexed8` image at a bit depth that holds every index its pixels have, those
   past its palette too, so each comes back as it was.
-- PNG: `nextFrame` checks for a cancel once per band of an APNG frame's rows as it draws them (`Frames.drawRow`, new, a row
-  of `Frames.draw`), and of the canvas's rows as it writes them out, as GIF's and WebP's do.
+- PNG: `nextFrame` checks for a cancel once per band of an APNG frame's rows as it draws them, and of the
+  canvas's rows as it writes them out, as GIF's and WebP's do.
 
 ## [0.1.2] - 2026-12-20
 

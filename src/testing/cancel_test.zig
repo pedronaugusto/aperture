@@ -316,6 +316,20 @@ test "an APNG's frame is converted, then drawn, a band of rows at a time, a canc
     try testing.expectEqual(try framePoints(640, 64) + 2 * 9, try framePoints(640, 640));
 }
 
+test "Frames.draw canceled between bands of a frame's rows leaves those before it drawn, and none after" {
+    const height = 200;
+    var frames: aperture.Frames = try .init(testing.allocator, .literal(1), .literal(height));
+    defer frames.deinit();
+    const pixels: [8 * height]u8 = @splat(0xff);
+    const frame: aperture.View = .{ .width = .literal(1), .height = .literal(height), .format = .rgba16, .stride = .fromRaw(8), .pixels = &pixels };
+    const rect: aperture.Frames.Rect = .{ .x = 0, .y = 0, .width = 1, .height = height };
+    // Canceled at the check before row 64.
+    var layer: Layer = .init(testing.io, .{ .after = 2 });
+    try testing.expectError(error.Canceled, frames.draw(layer.io(), rect, .none, .source, frame, true));
+    try testing.expectEqualSlices(u8, pixels[0 .. 8 * 64], frames.canvas[0 .. 8 * 64]);
+    try testing.expect(std.mem.allEqual(u8, frames.canvas[8 * 64 ..], 0));
+}
+
 test "pixel data past one band is inflated a band at a time, a cancel point between, and decodes whole" {
     // 640 by 640 RGBA8: about 1.6 MB of filtered rows, two bands and more.
     const side = 640;

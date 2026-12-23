@@ -81,7 +81,7 @@ program does not name is dropped by lazy analysis.
 Decoders allocate from `gpa` under `Limits.memory` and nothing per row, and read through the caller's
 reader. A decoder does no work between calls. The calls that decode pixels take the call's `Io` (`decode`,
 `readRows`, `nextFrame`, JPEG's `samples`, and the one-shot `decode`); `init` reads only the header and
-takes none. Each checks the `Io` for a cancel once per band of rows (PNG's rows and each MiB it
+takes none. `Frames.draw`, for a caller that composites frames itself, takes one too. Each checks the `Io` for a cancel once per band of rows (PNG's rows and each MiB it
 inflates, JPEG's MCU and block rows, GIF's decoded MiB, WebP's macroblock rows and lossless pixels, and
 the rows each format composites) and returns `error.Canceled` there, everything it allocated freed. A
 decoder that stopped inside pixel data gives the same error on every later call, never the rows or frames

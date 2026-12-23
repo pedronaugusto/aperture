@@ -8,11 +8,15 @@
 const Frames = @This();
 
 const std = @import("std");
+const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const aegis = @import("aegis");
 const pixel = @import("pixel.zig");
 const Image = @import("Image.zig");
 const extent = @import("extent.zig");
+
+/// How often `draw` checks its `io` for a cancel: once per this many rows.
+const band_rows = 64;
 
 pub const Dispose = enum(u8) {
     /// The canvas is left as the frame drew it.
@@ -138,17 +142,20 @@ pub fn clear(f: *Frames) void {
 }
 
 /// Composite a frame: `begin`, then `frame` (an `rgba16` image of `rect`'s
-/// size, `rect` not empty) blended into `rect`.
-pub fn draw(f: *Frames, rect: Rect, dispose: Dispose, blend: Blend, frame: Image.View, first: bool) void {
+/// size, `rect` not empty) blended into `rect`. `io` is checked for a cancel
+/// before each band of its rows; a cancel leaves the rows before it drawn.
+pub fn draw(f: *Frames, io: Io, rect: Rect, dispose: Dispose, blend: Blend, frame: Image.View, first: bool) Io.Cancelable!void {
     aegis.assert.invariant(f.holds(rect), "a frame lies within the canvas (its decoder checks it)");
     f.begin(rect, dispose, first);
-    for (0..rect.height) |i| f.drawRow(rect, i, blend, frame.row(i));
+    for (0..rect.height) |i| {
+        if (i % band_rows == 0) try io.checkCancel();
+        f.drawRow(rect, i, blend, frame.row(i));
+    }
 }
 
-/// Row `i` of the frame at `rect` (after `begin`), its `rgba16` pixels
-/// `src`, blended into the canvas: `draw` a row at a time, for a decoder
-/// that checks for a cancel between them.
-pub fn drawRow(f: *Frames, rect: Rect, i: usize, blend: Blend, src: []const u8) void {
+/// Row `i` of the frame at `rect`, its `rgba16` pixels `src`, blended into
+/// the canvas.
+fn drawRow(f: *Frames, rect: Rect, i: usize, blend: Blend, src: []const u8) void {
     const dst = f.row(rect.y + i)[rect.x * 8 ..][0 .. rect.width * 8];
     switch (blend) {
         .source => @memcpy(dst, src[0 .. rect.width * 8]),
@@ -194,13 +201,13 @@ test "draw: a frame's rows land in its rectangle, replacing the canvas or over i
     pixel.put(.rgba16, px[8..16], 0, clear_);
     const frame: Image.View = .{ .width = .literal(1), .height = .literal(2), .format = .rgba16, .stride = .fromRaw(8), .pixels = &px };
     const rect: Rect = .{ .x = 1, .y = 1, .width = 1, .height = 2 };
-    f.draw(rect, .none, .source, frame, true);
+    try f.draw(testing.io, rect, .none, .source, frame, true);
     try testing.expectEqual(clear_, pixel.get(.rgba16, f.row(0), 1, null));
     try testing.expectEqual(clear_, pixel.get(.rgba16, f.row(1), 0, null));
     try testing.expectEqual(red, pixel.get(.rgba16, f.row(1), 1, null));
     try testing.expectEqual(clear_, pixel.get(.rgba16, f.row(2), 1, null));
     // Its clear second row, a row higher and over the red one, leaves it.
-    f.draw(.{ .x = 1, .y = 0, .width = 1, .height = 2 }, .none, .over, frame, false);
+    try f.draw(testing.io, .{ .x = 1, .y = 0, .width = 1, .height = 2 }, .none, .over, frame, false);
     try testing.expectEqual(red, pixel.get(.rgba16, f.row(0), 1, null));
     try testing.expectEqual(red, pixel.get(.rgba16, f.row(1), 1, null));
 }
