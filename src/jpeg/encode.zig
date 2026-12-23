@@ -22,6 +22,7 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const pixel = @import("../pixel.zig");
 const Image = @import("../Image.zig");
+const markers = @import("markers.zig");
 const fdct = @import("fdct.zig");
 const entropy = @import("entropy.zig");
 const huffman = @import("huffman.zig");
@@ -44,9 +45,9 @@ pub const Options = struct {
 pub const Error = error{
     OutOfMemory,
     WriteFailed,
-    /// Wider or taller than 65535 pixels, which a JPEG frame cannot say;
-    /// or so large that its symbols' counts pass what libjpeg's optimal
-    /// tables take.
+    /// Wider or taller than 65500 pixels, the most libjpeg writes or reads
+    /// (and aperture's decoder); or so large that its symbols' counts pass
+    /// what libjpeg's optimal tables take.
     TooLarge,
 };
 
@@ -67,11 +68,9 @@ pub const Component = struct {
 
 /// Write `image` as a JPEG.
 pub fn encode(gpa: Allocator, writer: *Io.Writer, image: Image.View, options: Options) Error!void {
-    // The sides as the frame header holds them, 16 bits each.
-    const side_w = aegis.int.cast(u16, image.width.raw()) catch return error.TooLarge;
-    const side_h = aegis.int.cast(u16, image.height.raw()) catch return error.TooLarge;
-    const w: u32 = side_w;
-    const h: u32 = side_h;
+    const w = image.width.raw();
+    const h = image.height.raw();
+    if (w > markers.max_side or h > markers.max_side) return error.TooLarge;
     const gray = switch (image.format) {
         .gray8, .gray16, .graya8, .graya16 => true,
         else => false,
@@ -121,8 +120,8 @@ pub fn encode(gpa: Allocator, writer: *Io.Writer, image: Image.View, options: Op
     try writer.writeAll(&.{ 0xff, if (options.progressive) 0xc2 else 0xc0 });
     try writer.writeInt(u16, @intCast(8 + 3 * comps.len), .big);
     try writer.writeByte(8);
-    try writer.writeInt(u16, side_h, .big);
-    try writer.writeInt(u16, side_w, .big);
+    try writer.writeInt(u16, @intCast(h), .big);
+    try writer.writeInt(u16, @intCast(w), .big);
     try writer.writeByte(@intCast(comps.len));
     for (comps) |c| try writer.writeAll(&.{ c.id, (c.h << 4) | c.v, c.table });
     if (options.progressive) {

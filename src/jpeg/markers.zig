@@ -18,6 +18,10 @@ pub const dnl = 0xDC;
 pub const com = 0xFE;
 pub const tem = 0x01;
 
+/// The most pixels along a side, read or written: libjpeg's
+/// JPEG_MAX_DIMENSION, under the 65535 a frame header can say.
+pub const max_side = 65500;
+
 pub fn isRst(m: u8) bool {
     return m >= 0xD0 and m <= 0xD7;
 }

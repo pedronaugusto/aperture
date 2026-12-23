@@ -319,7 +319,7 @@ pub const Decoder = struct {
         if (height == 0 or width == 0 or count == 0) return d.src.fail(error.Invalid, .dimensions, at);
         if (len != 8 + @as(u32, count) * 3) return d.src.fail(error.Invalid, .jpeg_marker, at);
         if (precision != 8) return d.src.fail(error.Unsupported, .jpeg_precision, at);
-        if (width > 65500 or height > 65500) return d.src.fail(error.Invalid, .dimensions, at);
+        if (width > markers.max_side or height > markers.max_side) return d.src.fail(error.Invalid, .dimensions, at);
         if (count != 1 and count != 3 and count != 4) return d.src.fail(error.Unsupported, .jpeg_components, at);
         d.progressive = is_progressive;
         d.count = @intCast(count);

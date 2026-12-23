@@ -13,7 +13,7 @@ pub const Reason = enum {
     truncated,
     /// Not the format's signature.
     signature,
-    /// The image's dimensions are zero or past 2^24.
+    /// The image's dimensions are zero or past 2^24, or a JPEG's past 65500.
     dimensions,
     /// The pixels, memory or work the image needs pass `Limits`.
     limit,

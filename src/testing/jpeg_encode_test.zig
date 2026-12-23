@@ -146,6 +146,27 @@ fn encoded(gpa: std.mem.Allocator, view: aperture.View, options: aperture.jpeg.E
     return out.toOwnedSlice();
 }
 
+test "jpeg encoder: a side of 65500 pixels is written and read back, one of 65501 is TooLarge" {
+    const pixels = try testing.allocator.alloc(u8, 65501);
+    defer testing.allocator.free(pixels);
+    @memset(pixels, 7);
+    for ([_][2]u32{ .{ 65500, 1 }, .{ 1, 65500 }, .{ 65501, 1 }, .{ 1, 65501 } }) |size| {
+        const w, const h = size;
+        const view: aperture.View = .{ .width = try .init(w), .height = try .init(h), .format = .gray8, .stride = .fromRaw(w), .pixels = pixels };
+        if (@max(w, h) > 65500) {
+            try testing.expectError(error.TooLarge, encoded(testing.allocator, view, .{}));
+            continue;
+        }
+        const file = try encoded(testing.allocator, view, .{});
+        defer testing.allocator.free(file);
+        var r: std.Io.Reader = .fixed(file);
+        var image = try aperture.decode(testing.allocator, testing.io, &r, .gray8, .{});
+        defer image.deinit();
+        try testing.expectEqual(w, image.width.raw());
+        try testing.expectEqual(h, image.height.raw());
+    }
+}
+
 /// Any image at any options encodes to a file aperture's decoder reads at
 /// its size; at quality 100 without subsampling, each sample comes back
 /// within a few of the image's.
