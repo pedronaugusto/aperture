@@ -17,6 +17,8 @@ All notable changes to aperture are documented here. The format follows
 - JPEG: an ICC profile is given only when its chunks come each once, in order, all naming the same count, as its format
   has them; any other is dropped. Joining them takes time and memory in proportion to the profile, charged to
   `Limits.memory`.
+- JPEG: `Limits.scans` holds sequential files as it holds progressive ones: a file of more scans is `TooLarge` before the
+  first scan past it is read.
 
 ## [0.1.2] - 2026-12-20
 

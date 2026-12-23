@@ -134,6 +134,7 @@ pub const Decoder = struct {
     orientation: Info.Orientation = .normal,
     /// Private: the scan whose header is read and its data not.
     pending: ?Scan = null,
+    /// Private: the scans begun, at most `Limits.scans`.
     scans: u16 = 0,
     budget: aegis.bounded.Budget(usize),
     metadata: u32 = 0,
@@ -428,8 +429,8 @@ pub const Decoder = struct {
             if (!first and single) return d.src.fail(error.Invalid, .jpeg_marker, s.at);
             if (first) single = !d.progressive and s.count == d.count;
             first = false;
+            if (aegis.units.Count(Limits.Scan, u16).fromRaw(d.scans).compare(d.options.limits.scans) != .lt) return d.src.fail(error.TooLarge, .limit, s.at);
             d.scans += 1;
-            if (d.progressive and aegis.units.Count(Limits.Scan, u16).fromRaw(d.scans).compare(d.options.limits.scans) == .gt) return d.src.fail(error.TooLarge, .limit, s.at);
             try d.scan(io, s);
             try d.untilScan();
         }

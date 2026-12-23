@@ -70,8 +70,8 @@ program does not name is dropped by lazy analysis.
   that asks for more is `TooLarge` before anything is allocated.
 - `work` (2^32 output pixels across every frame): a GIF or APNG of thousands of frames, each composited
   onto a full canvas, is charged frame by frame as each frame's header is read.
-- `frames` (2^16), and `scans` (64 progressive JPEG scans, charged as each `SOS` is read, since a refinement
-  scan of a few bytes can touch every coefficient).
+- `frames` (2^16), and `scans` (64 JPEG scans, sequential or progressive, charged as each `SOS` is read, since a scan of
+  a few bytes can touch every coefficient).
 - `metadata` (16 MiB): what the compressed ancillary chunks (`iCCP`, `zTXt`, `iTXt`) inflate to, all
   together, so a small file cannot inflate a large profile or text.
 

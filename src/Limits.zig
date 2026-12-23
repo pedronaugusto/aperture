@@ -18,7 +18,8 @@ work: aegis.units.Count(Pixel, u64) = .fromRaw(1 << 32),
 /// Every allocation together.
 memory: aegis.units.Bytes(usize) = .literal("1GiB"),
 frames: aegis.units.Count(Frame, u32) = .fromRaw(1 << 16),
-/// Progressive JPEG scans; encoders write about ten.
+/// JPEG scans; encoders write about ten for a progressive file, at most one
+/// a component for a sequential one.
 scans: aegis.units.Count(Scan, u16) = .fromRaw(64),
 /// Ancillary chunks after decompression (`iCCP`, `zTXt`, `iTXt`), all together.
 metadata: aegis.units.Bytes(u32) = .literal("16MiB"),

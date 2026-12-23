@@ -219,6 +219,25 @@ test "joining an ICC profile's chunks allocates in proportion to them, and stops
     }
 }
 
+test "a sequential JPEG's scans are held to the scan limit, as a progressive one's are" {
+    const limits: aperture.Limits = .{};
+    for ([_]usize{ 1, 3, limits.scans.raw(), @as(usize, limits.scans.raw()) + 1 }) |scans| {
+        const file = try tiny(testing.allocator, "", scans, "");
+        defer testing.allocator.free(file);
+        var diagnostic: aperture.Diagnostic = .{};
+        var r: std.Io.Reader = .fixed(file);
+        var d = try aperture.jpeg.Decoder.init(testing.allocator, &r, .{ .limits = limits, .diagnostic = &diagnostic });
+        defer d.deinit();
+        if (scans <= limits.scans.raw()) {
+            const got = try d.samples(testing.io);
+            try testing.expectEqual(@as(usize, 8 * 8 * 3), got.data.len);
+        } else {
+            try testing.expectError(error.TooLarge, d.samples(testing.io));
+            try testing.expectEqual(aperture.Diagnostic.Reason.limit, diagnostic.reason);
+        }
+    }
+}
+
 /// Any bytes after SOI, and the corpus's files cut and flipped: decoded or
 /// refused with a named error, never a crash, never past the memory limit.
 fn anyBytes(all: []const [2][]const u8, case: *shakedown.Case) !void {
