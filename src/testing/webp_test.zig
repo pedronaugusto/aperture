@@ -232,6 +232,20 @@ test "a VP8X canvas must be the image's size, as libwebp has it" {
     }
 }
 
+test "an animation whose RIFF chunk ends inside its VP8X chunk is refused" {
+    const header = "RIFF\x00\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+    for ([_][]const u8{ header, header ++ "ANIM\x06\x00\x00\x00\x00\x00\x00\x00\x00\x00" }) |whole| {
+        // From the least a RIFF chunk may be to VP8X's own end, no chunk after it.
+        for (12..23) |size| {
+            const file = try testing.allocator.dupe(u8, whole);
+            defer testing.allocator.free(file);
+            std.mem.writeInt(u32, file[4..8], @intCast(size), .little);
+            var r: std.Io.Reader = .fixed(file);
+            try testing.expectError(error.Invalid, aperture.webp.Decoder.init(testing.allocator, &r, .{}));
+        }
+    }
+}
+
 /// A still from the corpus as an animation frame: its image chunks (its
 /// ALPH chunk, when it has one, and its VP8 or VP8L chunk), size and RGBA.
 const Still = struct { chunks: []const u8, w: u32, h: u32, rgba: []const u8, opaque_: bool };

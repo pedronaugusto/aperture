@@ -62,6 +62,7 @@ const flag_exif: u8 = 0x08;
 /// `file`'s animation (`header` its VP8X chunk, read by `container.parse`),
 /// its frames' list charged to `budget`, at most `max_frames` of them.
 pub fn demux(gpa: Allocator, budget: *aegis.bounded.Budget(usize), file: []const u8, header: container.Animation, max_frames: u32, diagnostic: ?*Diagnostic) Error!Animation {
+    aegis.assert.invariant(header.at <= header.end, "the RIFF chunk holds its VP8X chunk (container.parse)");
     var p: Parser = .{ .gpa = gpa, .budget = budget, .file = file[0..header.end], .at = header.at, .diagnostic = diagnostic, .max_frames = max_frames };
     errdefer p.frames.deinit(gpa);
     try p.chunks(header.flags);

@@ -44,7 +44,8 @@ pub const Container = struct {
 };
 
 /// An animation's VP8X chunk: its canvas, its flags, and where the chunks
-/// after it start and the RIFF chunk ends (both from the data's start).
+/// after it start and the RIFF chunk ends (both from the data's start, the
+/// end never before the start).
 pub const Animation = struct {
     width: u32,
     height: u32,
@@ -106,7 +107,12 @@ pub fn parse(data: []const u8, base: u64, diagnostic: ?*Diagnostic) Error!Header
     }
     if (riff == 0 and vp8x) return o.fail(error.Invalid, .webp_chunk, 0);
     // libwebp's features: an animation is WebPAnimDecoder's to read.
-    if (vp8x and flags & flag_animation != 0) return .{ .animation = .{ .width = canvas[0], .height = canvas[1], .flags = @truncate(flags), .at = at, .end = @as(usize, riff) + 8 } };
+    if (vp8x and flags & flag_animation != 0) {
+        const end = @as(usize, riff) + 8;
+        // The RIFF chunk holds its VP8X chunk whole.
+        if (end < at) return o.fail(error.Invalid, .webp_chunk, 4);
+        return .{ .animation = .{ .width = canvas[0], .height = canvas[1], .flags = @truncate(flags), .at = at, .end = end } };
+    }
     if (file.len - at < 4) return o.fail(error.Truncated, .truncated, file.len);
     var c: Container = .{ .bitstream = &.{}, .at = 0, .lossless = false, .width = 0, .height = 0 };
     // The image chunk's size, or the rest of the data for a bare

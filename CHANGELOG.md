@@ -20,6 +20,7 @@ All notable changes to aperture are documented here. The format follows
 - JPEG: `Limits.scans` holds sequential files as it holds progressive ones: a file of more scans is `TooLarge` before the
   first scan past it is read.
 - JPEG: `jpeg.Decoder.samples` and `decode` called again after an error, a cancel included, give that error again.
+- WebP: an animation whose RIFF chunk ends inside its VP8X chunk is refused as `Invalid`.
 
 ## [0.1.2] - 2026-12-20
 
