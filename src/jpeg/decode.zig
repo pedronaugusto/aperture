@@ -95,6 +95,15 @@ pub const Scan = struct {
     at: u64,
 };
 
+/// Private: the ICC profile as its chunks come: the first `kept` of the
+/// `total` each of them names, or dropped.
+pub const Profile = struct {
+    data: std.ArrayList(u8) = .empty,
+    kept: u8 = 0,
+    total: u8 = 0,
+    dropped: bool = false,
+};
+
 /// Component samples as libjpeg-turbo gives them: 1 (gray), 3 (RGB) or 4
 /// (CMYK, YCCK converted) a pixel, rows `width * components` apart.
 pub const Samples = struct { data: []const u8, components: u3 };
@@ -119,7 +128,9 @@ pub const Decoder = struct {
     restart: u16 = 0,
     jfif: bool = false,
     adobe: ?u8 = null,
-    icc: ?[]u8 = null,
+    /// The ICC profile, once every chunk of it is read.
+    icc: ?[]const u8 = null,
+    profile: Profile = .{},
     orientation: Info.Orientation = .normal,
     /// Private: the scan whose header is read and its data not.
     pending: ?Scan = null,
@@ -234,21 +245,30 @@ pub const Decoder = struct {
         }
     }
 
-    /// One chunk of an ICC profile: kept in order; a profile whose chunks
-    /// are out of order or missing is dropped (the image still decodes).
+    /// One chunk of an ICC profile: numbered from 1 in the order they come,
+    /// each naming the same count of them (at most 255). A profile whose
+    /// chunks are out of order, repeated or missing is dropped (the image
+    /// still decodes).
     fn iccChunk(d: *Decoder, seq: u8, total: u8, chunk: []const u8) InitError!void {
-        _ = total;
-        if (seq == 1) {
-            if (d.icc) |p| d.gpa.free(p);
+        const p = &d.profile;
+        if (p.dropped) return;
+        if (p.kept == 0) p.total = total;
+        if (seq != @as(u16, p.kept) + 1 or total != p.total or seq > total) {
+            p.data.deinit(d.gpa);
+            p.* = .{ .dropped = true };
             d.icc = null;
+            return;
         }
-        const old = d.icc orelse &.{};
-        if (seq != 1 and d.icc == null) return;
-        const grown = try d.gpa.alloc(u8, old.len + chunk.len);
-        @memcpy(grown[0..old.len], old);
-        @memcpy(grown[old.len..], chunk);
-        if (d.icc) |p| d.gpa.free(p);
-        d.icc = grown;
+        // Room doubled as it fills, charged before it is allocated.
+        const need = p.data.items.len + chunk.len;
+        if (need > p.data.capacity) {
+            const room = @max(need, 2 * p.data.capacity);
+            try d.charge(room);
+            try p.data.ensureTotalCapacityPrecise(d.gpa, room);
+        }
+        p.data.appendSliceAssumeCapacity(chunk);
+        p.kept = seq;
+        if (p.kept == p.total) d.icc = p.data.items;
     }
 
     fn huffmanTables(d: *Decoder, at: u64) InitError!void {
@@ -699,7 +719,7 @@ pub const Decoder = struct {
     }
 
     fn freeMeta(d: *Decoder) void {
-        if (d.icc) |p| d.gpa.free(p);
+        d.profile.data.deinit(d.gpa);
         d.icc = null;
     }
 };

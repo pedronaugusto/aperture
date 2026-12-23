@@ -171,6 +171,54 @@ test "what info gives is the header's: application segments after a scan change 
     try testing.expectEqual(aperture.Info.ColourModel.Kind.ycbcr, after.colour_model.?.kind);
 }
 
+test "an ICC profile is its chunks joined, each once and in order; any other is dropped" {
+    const Profile = struct { head: []const u8, icc: ?[]const u8 };
+    for ([_]Profile{
+        .{ .head = comptime iccSegment(1, 1, "whole"), .icc = "whole" },
+        .{ .head = comptime iccSegment(1, 3, "one,") ++ iccSegment(2, 3, "two,") ++ iccSegment(3, 3, "three"), .icc = "one,two,three" },
+        // One missing: between, at the end, at the start.
+        .{ .head = comptime iccSegment(1, 3, "one,") ++ iccSegment(3, 3, "three"), .icc = null },
+        .{ .head = comptime iccSegment(1, 2, "one,"), .icc = null },
+        .{ .head = comptime iccSegment(2, 2, "two"), .icc = null },
+        // Out of order, repeated, of another count, past the count.
+        .{ .head = comptime iccSegment(1, 3, "one,") ++ iccSegment(3, 3, "three") ++ iccSegment(2, 3, "two,"), .icc = null },
+        .{ .head = comptime iccSegment(1, 1, "whole") ++ iccSegment(1, 1, "again"), .icc = null },
+        .{ .head = comptime iccSegment(1, 2, "one,") ++ iccSegment(2, 3, "two"), .icc = null },
+        .{ .head = comptime iccSegment(1, 1, "whole") ++ iccSegment(2, 1, "more"), .icc = null },
+        .{ .head = comptime iccSegment(0, 0, "none"), .icc = null },
+    }) |c| {
+        const file = try tiny(testing.allocator, c.head, 1, "");
+        defer testing.allocator.free(file);
+        var r: std.Io.Reader = .fixed(file);
+        var d = try aperture.jpeg.Decoder.init(testing.allocator, &r, .{});
+        defer d.deinit();
+        const got = d.info().icc;
+        if (c.icc) |want| try testing.expectEqualStrings(want, got.?) else try testing.expectEqual(@as(?[]const u8, null), got);
+        _ = try d.samples(testing.io);
+    }
+}
+
+test "joining an ICC profile's chunks allocates in proportion to them, and stops past 255" {
+    // Chunks of 14 bytes, the first `count` a profile of 255 has or more.
+    for ([_]usize{ 255, 1000 }) |count| {
+        var head: std.ArrayList(u8) = .empty;
+        defer head.deinit(testing.allocator);
+        for (0..count) |i| {
+            try head.appendSlice(testing.allocator, "\xFF\xE2\x00\x1EICC_PROFILE\x00");
+            try head.appendSlice(testing.allocator, &.{ @intCast(@min(i + 1, 255)), 255 });
+            try head.appendSlice(testing.allocator, &@as([14]u8, @splat(@truncate(i))));
+        }
+        const file = try tiny(testing.allocator, head.items, 1, "");
+        defer testing.allocator.free(file);
+        var counted: testing.FailingAllocator = .init(testing.allocator, .{});
+        var r: std.Io.Reader = .fixed(file);
+        var d = try aperture.jpeg.Decoder.init(counted.allocator(), &r, .{});
+        defer d.deinit();
+        if (count == 255) try testing.expectEqual(@as(usize, 255 * 14), d.info().icc.?.len) else try testing.expectEqual(@as(?[]const u8, null), d.info().icc);
+        try testing.expect(counted.allocated_bytes < 4 * file.len);
+    }
+}
+
 /// Any bytes after SOI, and the corpus's files cut and flipped: decoded or
 /// refused with a named error, never a crash, never past the memory limit.
 fn anyBytes(all: []const [2][]const u8, case: *shakedown.Case) !void {

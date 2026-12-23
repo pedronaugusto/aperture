@@ -14,6 +14,9 @@ All notable changes to aperture are documented here. The format follows
 
 - JPEG: what `jpeg.Decoder.info` gives (the ICC profile, orientation, colour model) is settled by the segments before the
   first scan, as libjpeg settles it. Application segments after a scan are skipped, so the profile slice holds until `deinit`.
+- JPEG: an ICC profile is given only when its chunks come each once, in order, all naming the same count, as its format
+  has them; any other is dropped. Joining them takes time and memory in proportion to the profile, charged to
+  `Limits.memory`.
 
 ## [0.1.2] - 2026-12-20
 
