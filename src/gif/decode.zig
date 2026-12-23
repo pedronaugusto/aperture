@@ -103,6 +103,8 @@ pub const Decoder = struct {
     frames: ?Frames = null,
     frame_index: u32 = 0,
     ended: bool = false,
+    /// Private: what stopped `nextFrame`, the input past where it stopped.
+    failed: ?ReadError = null,
     budget: aegis.bounded.Budget(usize),
     work: aegis.bounded.Budget(u64),
     lzw: ?*Lzw = null,
@@ -164,8 +166,9 @@ pub const Decoder = struct {
         return if (n == 0) 0 else @as(u32, n) + 1;
     }
 
-    /// The first frame composited, in `want` (not `indexed8`), allocated
-    /// from the decoder's allocator; the clear canvas for a file without
+    /// The next frame composited (the first, of a new decoder), in `want`
+    /// (not `indexed8`), allocated from the decoder's allocator; after the
+    /// last, the canvas as it left it; the clear canvas for a file without
     /// frames.
     pub fn decode(d: *Decoder, io: Io, want: pixel.PixelFormat) ReadError!Image {
         if (want == .indexed8) return error.Unsupported;
@@ -176,7 +179,7 @@ pub const Decoder = struct {
         errdefer d.gpa.free(pixels);
         @memset(pixels, 0);
         var image: Image = .{ .gpa = d.gpa, .width = d.width, .height = d.height, .format = want, .stride = stride, .pixels = pixels };
-        _ = try d.nextFrame(io, image.mutable());
+        if (try d.nextFrame(io, image.mutable()) == null and d.frames != null) try d.show(io, image.mutable());
         return image;
     }
 
@@ -185,10 +188,20 @@ pub const Decoder = struct {
     /// to the canvas, perhaps empty), delay and disposal. Null after the
     /// last. Each frame is held to `Limits.pixels`, and the canvas's pixels
     /// or its own, the more of them, charged to `Limits.work`, before its
-    /// pixels are decoded: those past the canvas are decoded too.
+    /// pixels are decoded: those past the canvas are decoded too. After an
+    /// error (a cancel too), every later call gives that error.
     pub fn nextFrame(d: *Decoder, io: Io, out: Image.Mutable) ReadError!?Frames.Frame {
         aegis.assert.invariant(out.width.eql(d.width) and out.height.eql(d.height), "a frame is written at the canvas's size");
         if (out.format == .indexed8) return error.Unsupported;
+        if (d.failed) |err| return err;
+        return d.composite(io, out) catch |err| {
+            d.failed = err;
+            return err;
+        };
+    }
+
+    /// The next frame onto the canvas and into `out`; null after the last.
+    fn composite(d: *Decoder, io: Io, out: Image.Mutable) ReadError!?Frames.Frame {
         if (d.ended) return null;
         if (d.pending == null) try d.upToImage();
         const desc = d.pending orelse {
@@ -242,7 +255,13 @@ pub const Decoder = struct {
         const frame: Frames.Frame = .{ .rect = rect, .delay = .{ .num = d.control.delay, .den = 100 }, .dispose = d.control.dispose, .blend = .over };
         d.control = .{};
         d.frame_index += 1;
-        const canvas = frames.view();
+        try d.show(io, out);
+        return frame;
+    }
+
+    /// The canvas, written into `out`.
+    fn show(d: *const Decoder, io: Io, out: Image.Mutable) Io.Cancelable!void {
+        const canvas = d.frames.?.view();
         for (0..canvas.height.raw()) |y| {
             if (y % band_rows == 0) try io.checkCancel();
             const src = canvas.row(y);
@@ -251,7 +270,6 @@ pub const Decoder = struct {
                 pixel.put(out.format, dst, x, pixel.get(.rgba16, src, x, null));
             }
         }
-        return frame;
     }
 
     /// The image's data sub-blocks through LZW onto the canvas. The bytes

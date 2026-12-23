@@ -27,6 +27,8 @@ All notable changes to aperture are documented here. The format follows
   last frame and after an error too. `nextFrame` after an error, a cancel included, gives that error again. What a still image is decoded through is given back to `Limits.memory`.
 - GIF: a frame larger than the canvas is held to `Limits.pixels` and charged to `Limits.work` by its own pixels, all of
   which are decoded, before any of them is read.
+- GIF: `gif.Decoder.nextFrame` after an error, a cancel included, gives that error again.
+  `gif.Decoder.decode` after the last frame gives the canvas as that frame left it.
 
 ## [0.1.2] - 2026-12-20
 

@@ -232,6 +232,20 @@ test "fuzz: any bytes and damaged GIFs decode or are refused by name, within the
     try shakedown.check(testing.allocator, files, anyBytes, .{ .cases = 2000, .seed = 0x9f1 });
 }
 
+test "decode after the last frame gives the canvas it left" {
+    // One opaque white pixel.
+    const file = "GIF89a\x01\x00\x01\x00\x80\x00\x00\xFF\xFF\xFF\x00\x00\x00" ++
+        "\x2C\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00" ++ "\x3B";
+    var r: std.Io.Reader = .fixed(file);
+    var d = try aperture.gif.Decoder.init(testing.allocator, &r, .{});
+    defer d.deinit();
+    for (0..2) |_| {
+        var image = try d.decode(testing.io, .rgba8);
+        defer image.deinit();
+        try testing.expectEqualSlices(u8, &.{ 255, 255, 255, 255 }, image.pixels);
+    }
+}
+
 test "a frame past the canvas is held to the pixel and work limits by its own size, before its pixels are read" {
     // A 1 by 1 screen and frame, then a frame of 65535 by 65535, its pixel data left out.
     const file = "GIF89a\x01\x00\x01\x00\x00\x00\x00" ++

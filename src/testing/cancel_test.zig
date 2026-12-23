@@ -130,6 +130,10 @@ test "webp: a frame canceled at any point is canceled for good" {
     try everyFrameCancel(aperture.webp.Decoder, record(@embedFile("webp.corpus"), "anim-mux-0-27x27-6"));
 }
 
+test "gif: a frame canceled at any point is canceled for good" {
+    try everyFrameCancel(aperture.gif.Decoder, record(@embedFile("gif.corpus"), "animated-red-blue"));
+}
+
 test "jpeg: samples canceled at any point gives the same error when called again" {
     const file = record(@embedFile("jpeg.corpus"), "testorig-422-baseline-q100");
     var layer: Layer = .init(testing.io, .{ .after = 1 });
