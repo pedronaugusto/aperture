@@ -232,6 +232,47 @@ test "a VP8X canvas must be the image's size, as libwebp has it" {
     }
 }
 
+test "decode gives the first frame on every call, and nextFrame goes on after it" {
+    const all = try records(testing.allocator);
+    defer testing.allocator.free(all);
+    var stills_seen: usize = 0;
+    var animations_seen: usize = 0;
+    for (all) |rec| {
+        const still = std.mem.eql(u8, rec[0], "16x16-smooth-noisy-lossy") or std.mem.eql(u8, rec[0], "16x16-smooth-noisy-lossless");
+        const animated = std.mem.eql(u8, rec[0], "anim-mux-0-27x27-6") or std.mem.eql(u8, rec[0], "anim-encoder-0");
+        if (!still and !animated) continue;
+        if (still) stills_seen += 1 else animations_seen += 1;
+        // Another decoder's first call for each format, to compare with.
+        var r: std.Io.Reader = .fixed(rec[1]);
+        var first = try aperture.decode(testing.allocator, testing.io, &r, .rgba8, .{});
+        defer first.deinit();
+        var r2: std.Io.Reader = .fixed(rec[1]);
+        var gray = try aperture.decode(testing.allocator, testing.io, &r2, .gray8, .{});
+        defer gray.deinit();
+
+        var r3: std.Io.Reader = .fixed(rec[1]);
+        var d = try aperture.webp.Decoder.init(testing.allocator, &r3, .{});
+        defer d.deinit();
+        var out = try d.decode(testing.io, .rgba8);
+        defer out.deinit();
+        try testing.expectEqualSlices(u8, first.pixels, out.pixels);
+        // After the second frame, and once the last is read.
+        if (try d.nextFrame(testing.io, out.mutable())) |_| {
+            var again = try d.decode(testing.io, .gray8);
+            defer again.deinit();
+            try testing.expectEqualSlices(u8, gray.pixels, again.pixels);
+            try testing.expect(animated);
+        }
+        while (try d.nextFrame(testing.io, out.mutable())) |_| {}
+        var last = try d.decode(testing.io, .gray8);
+        defer last.deinit();
+        try testing.expectEqualSlices(u8, gray.pixels, last.pixels);
+        try testing.expectEqual(still, try d.nextFrame(testing.io, out.mutable()) == null);
+    }
+    try testing.expectEqual(@as(usize, 2), stills_seen);
+    try testing.expectEqual(@as(usize, 2), animations_seen);
+}
+
 test "a still's EXIF orientation is read after its image, where encoders write it, and before" {
     const all = try records(testing.allocator);
     defer testing.allocator.free(all);

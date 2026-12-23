@@ -90,6 +90,8 @@ pub const Decoder = struct {
     animation: ?Animation = null,
     /// Private: a still image read by `nextFrame`.
     ended: bool = false,
+    /// Private: what stopped `nextFrame`, the canvas perhaps half drawn.
+    failed: ?ReadError = null,
     budget: aegis.bounded.Budget(usize),
     work: aegis.bounded.Budget(u64),
 
@@ -159,12 +161,20 @@ pub const Decoder = struct {
     }
 
     /// The image in `want` (not `indexed8`), allocated from the decoder's
-    /// allocator: an animation's first frame composited.
+    /// allocator: an animation's first frame composited. The file is in
+    /// memory, so each call reads from the first frame, whatever was read or
+    /// refused before it; `nextFrame` goes on after it.
     pub fn decode(d: *Decoder, io: Io, want: pixel.PixelFormat) ReadError!Image {
         if (want == .indexed8) return error.Unsupported;
+        d.failed = null;
+        d.ended = false;
+        if (d.animation) |*a| {
+            a.next = 0;
+            a.last = null;
+        }
         var image = try d.output(want);
         errdefer image.deinit();
-        _ = try d.nextFrame(io, image.mutable());
+        _ = try d.nextFrame(io, image.mutable()) orelse aegis.assert.never("a still image is a frame, and an animation has one (demux)");
         return image;
     }
 
@@ -173,11 +183,26 @@ pub const Decoder = struct {
     /// milliseconds), disposal and blending. A still image is one frame.
     /// Null after the last. Each frame's canvas is charged to
     /// `Limits.work` before it is decoded; its decoding has what remains
-    /// of `Limits.memory`, given back after.
+    /// of `Limits.memory`, given back after. After an error (a cancel too),
+    /// every later call gives that error, until `decode` starts again.
     pub fn nextFrame(d: *Decoder, io: Io, out: Image.Mutable) ReadError!?Frames.Frame {
         aegis.assert.invariant(out.width.eql(d.width) and out.height.eql(d.height), "a frame is written at the canvas's size");
         if (out.format == .indexed8) return error.Unsupported;
-        if (d.still) |c| return d.stillFrame(io, c, out);
+        if (d.failed) |err| return err;
+        return d.composite(io, out) catch |err| {
+            d.failed = err;
+            return err;
+        };
+    }
+
+    /// The next frame onto the canvas and into `out`; null after the last.
+    fn composite(d: *Decoder, io: Io, out: Image.Mutable) ReadError!?Frames.Frame {
+        if (d.still) |c| {
+            if (d.ended) return null;
+            const whole = try d.stillFrame(io, c, out);
+            d.ended = true;
+            return whole;
+        }
         const a = &d.animation.?;
         if (a.next == a.demuxed.frames.len) return null;
         const f = a.demuxed.frames[a.next];
@@ -241,16 +266,15 @@ pub const Decoder = struct {
     }
 
     /// A still image as the one frame it is.
-    fn stillFrame(d: *Decoder, io: Io, c: container.Container, out: Image.Mutable) ReadError!?Frames.Frame {
-        if (d.ended) return null;
-        d.ended = true;
+    fn stillFrame(d: *Decoder, io: Io, c: container.Container, out: Image.Mutable) ReadError!Frames.Frame {
         const w = c.width;
         const h = c.height;
         const n = @as(usize, w) * h * 4;
-        try d.charge(n);
+        // Freed on return, so held to what remains and given back.
+        var budget: aegis.bounded.Budget(usize) = .init(d.budget.remaining());
+        budget.consume(n) catch return fail(d.options, error.TooLarge, .limit, 0);
         const rgba = try d.gpa.alloc(u8, n);
         defer d.gpa.free(rgba);
-        var budget: aegis.bounded.Budget(usize) = .init(d.budget.remaining());
         try d.decodeInto(io, &budget, c, rgba);
         for (0..h) |y| {
             if (y % band_rows == 0) try io.checkCancel();

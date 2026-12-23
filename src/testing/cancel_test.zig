@@ -72,6 +72,64 @@ test "every cancel point of each format's decode returns Canceled, with nothing 
     }
 }
 
+test "webp: decode canceled part way gives the image when called again" {
+    for ([_][]const u8{ "lossless_color_transform", "vp80-00-comprehensive-008", "anim-mux-0-27x27-6" }) |name| {
+        const file = record(@embedFile("webp.corpus"), name);
+        var whole_reader: std.Io.Reader = .fixed(file);
+        var whole = try aperture.decode(testing.allocator, testing.io, &whole_reader, .rgba8, .{});
+        defer whole.deinit();
+        var r: std.Io.Reader = .fixed(file);
+        var d = try aperture.webp.Decoder.init(testing.allocator, &r, .{});
+        defer d.deinit();
+        // One decoder through the first few cancel points: none leaves a mark on the next call.
+        var layer: Layer = .init(testing.io, .{ .after = 1 });
+        for (1..5) |after| {
+            layer.state = .{ .after = after };
+            if (d.decode(layer.io(), .rgba8)) |uncanceled| {
+                var done = uncanceled;
+                done.deinit();
+                try testing.expect(after > 1);
+            } else |err| try testing.expectEqual(error.Canceled, err);
+            var image = try d.decode(testing.io, .rgba8);
+            defer image.deinit();
+            try testing.expectEqualSlices(u8, whole.pixels, image.pixels);
+        }
+    }
+}
+
+/// An image's canvas for `nextFrame`, RGBA8, allocated.
+fn canvasOf(info: aperture.Info) !aperture.Image {
+    const stride = aperture.PixelFormat.rgba8.rowBytes(info.width.raw());
+    return .{ .gpa = testing.allocator, .width = info.width, .height = info.height, .format = .rgba8, .stride = stride, .pixels = try testing.allocator.alloc(u8, (try stride.mul(info.height.raw())).raw()) };
+}
+
+/// Cancels the animation's second frame at each of its cancel points: the
+/// call is `error.Canceled`, and so is every one after it, so no frame is
+/// passed over and none drawn over one half drawn.
+fn everyFrameCancel(comptime Decoder: type, file: []const u8) !void {
+    var layer: Layer = .init(testing.io, .{ .after = 1 });
+    var after: usize = 1;
+    while (after < 100_000) : (after += 1) {
+        var r: std.Io.Reader = .fixed(file);
+        var d = try Decoder.init(testing.allocator, &r, .{});
+        defer d.deinit();
+        var canvas = try canvasOf(d.info());
+        defer canvas.deinit();
+        _ = (try d.nextFrame(testing.io, canvas.mutable())).?;
+        layer.state = .{ .after = after };
+        if (d.nextFrame(layer.io(), canvas.mutable())) |second| {
+            try testing.expect(second != null);
+            break;
+        } else |err| try testing.expectEqual(error.Canceled, err);
+        try testing.expectError(error.Canceled, d.nextFrame(testing.io, canvas.mutable()));
+    } else return error.TestUnexpectedResult;
+    try testing.expect(after > 2);
+}
+
+test "webp: a frame canceled at any point is canceled for good" {
+    try everyFrameCancel(aperture.webp.Decoder, record(@embedFile("webp.corpus"), "anim-mux-0-27x27-6"));
+}
+
 test "jpeg: samples canceled at any point gives the same error when called again" {
     const file = record(@embedFile("jpeg.corpus"), "testorig-422-baseline-q100");
     var layer: Layer = .init(testing.io, .{ .after = 1 });

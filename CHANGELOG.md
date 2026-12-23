@@ -23,6 +23,8 @@ All notable changes to aperture are documented here. The format follows
 - WebP: an animation whose RIFF chunk ends inside its VP8X chunk is refused as `Invalid`.
 - WebP: `Info.orientation` of a still image is read from the file's first EXIF chunk wherever it stands, after the image
   too, where the container's order puts it.
+- WebP: `webp.Decoder.decode` gives the image (an animation's first frame) on every call, after `nextFrame` has read the
+  last frame and after an error too. `nextFrame` after an error, a cancel included, gives that error again. What a still image is decoded through is given back to `Limits.memory`.
 
 ## [0.1.2] - 2026-12-20
 
