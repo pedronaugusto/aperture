@@ -83,7 +83,10 @@ reader. A decoder does no work between calls. The calls that decode pixels take 
 `readRows`, `nextFrame`, JPEG's `samples`, and the one-shot `decode`); `init` reads only the header and
 takes none. Each checks the `Io` for a cancel once per band of rows (PNG's rows and each MiB it
 inflates, JPEG's MCU and block rows, GIF's decoded MiB, WebP's macroblock rows and lossless pixels, and
-the rows each format composites) and returns `error.Canceled` there, everything it allocated freed. The
+the rows each format composites) and returns `error.Canceled` there, everything it allocated freed. A
+decoder that stopped inside pixel data gives the same error on every later call, never the rows or frames
+after it; `readRows` canceled between rows gives the rows it has first and goes on after, and WebP's
+`decode`, its file in memory, starts again. The
 `Io` is the call's: WebP's internal bitstream decoders hold it for the one decode they make, no longer.
 Nothing in aperture runs concurrently or starts a thread.
 

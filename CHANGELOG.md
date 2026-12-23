@@ -31,6 +31,9 @@ All notable changes to aperture are documented here. The format follows
   `gif.Decoder.decode` after the last frame gives the canvas as that frame left it.
 - PNG: what an APNG frame is decoded through is given back to `Limits.memory` once the frame is composited, so an
   animation of any length decodes within the memory its canvas and one frame need.
+- PNG: `png.Decoder.readRows` canceled between bands of rows returns the rows before the cancel, re-armed for the next
+  call, and the call after goes on from there. After an error in the pixel data, a cancel in it included, `decode`,
+  `readRows` and `nextFrame` give that error again. Pixels are read once: `decode` after them is `Truncated`.
 
 ## [0.1.2] - 2026-12-20
 

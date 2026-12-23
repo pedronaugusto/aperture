@@ -254,6 +254,44 @@ test "readRows streams the rows decode gives, in any number at a time, at any st
     };
 }
 
+test "a PNG's pixels are read once: decode, readRows and nextFrame after them are Truncated" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    var prng: std.Random.DefaultPrng = .init(23);
+    const image = try randomImage(gpa, prng.random(), .rgb8, 6, 5, 0);
+    const bytes = try encoded(gpa, image.view(), .{});
+    const buf = try gpa.alloc(u8, image.pixels.len);
+    const out: aperture.Mutable = .{ .width = image.width, .height = image.height, .format = .rgb8, .stride = image.stride, .pixels = buf };
+    const First = enum { decode, some_rows, frame };
+    for (std.enums.values(First)) |first| {
+        var r: std.Io.Reader = .fixed(bytes);
+        var d: aperture.png.Decoder = try .init(testing.allocator, &r, .{});
+        defer d.deinit();
+        switch (first) {
+            .decode => {
+                var whole = try d.decode(testing.io, .rgb8);
+                whole.deinit();
+            },
+            .some_rows => try testing.expectEqual(@as(u32, 2), try d.readRows(testing.io, buf[0 .. 2 * 18], .fromRaw(18), .rgb8)),
+            .frame => _ = (try d.nextFrame(testing.io, out)).?,
+        }
+        try testing.expectError(error.Truncated, d.decode(testing.io, .gray8));
+        switch (first) {
+            .decode => {
+                try testing.expectError(error.Truncated, d.readRows(testing.io, buf, .fromRaw(18), .rgb8));
+                try testing.expectError(error.Truncated, d.nextFrame(testing.io, out));
+            },
+            // The refused call took nothing from the rows.
+            .some_rows => {
+                try testing.expectEqual(@as(u32, 3), try d.readRows(testing.io, buf, .fromRaw(18), .rgb8));
+                try testing.expectEqualSlices(u8, image.pixels[2 * 18 ..], buf[0 .. 3 * 18]);
+            },
+            .frame => try testing.expectEqual(@as(?aperture.png.FrameInfo, null), try d.nextFrame(testing.io, out)),
+        }
+    }
+}
+
 test "readRows refuses pixel data cut short or running past the rows, as decode does" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();

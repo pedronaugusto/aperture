@@ -11,14 +11,20 @@ const shakedown = @import("shakedown");
 const Cancel = struct {
     calls: usize = 0,
     after: usize,
+    recanceled: usize = 0,
 
     fn checkCancel(ctx: ?*anyopaque) std.Io.Cancelable!void {
         const self: *Cancel = @ptrCast(@alignCast(ctx.?)); // safe: Layer pairs this callback with Cancel state
         self.calls += 1;
         if (self.calls >= self.after) return error.Canceled;
     }
+
+    fn recancel(ctx: ?*anyopaque) void {
+        const self: *Cancel = @ptrCast(@alignCast(ctx.?)); // safe: Layer pairs this callback with Cancel state
+        self.recanceled += 1;
+    }
 };
-const Layer = shakedown.Layer(Cancel, .{ .checkCancel = Cancel.checkCancel });
+const Layer = shakedown.Layer(Cancel, .{ .checkCancel = Cancel.checkCancel, .recancel = Cancel.recancel });
 
 /// The file a corpus (name, file, verdict records after its header) holds under `name`.
 fn record(corpus: []const u8, name: []const u8) []const u8 {
@@ -167,6 +173,76 @@ test "readRows stops at a cancel between bands of rows, and goes on after one" {
     try testing.expectError(error.Canceled, d.readRows(layer.io(), &buf, stride, .rgba8));
     // The cancel took no row: the next call reads them all.
     try testing.expectEqual(d.info().height.raw(), try d.readRows(testing.io, &buf, stride, .rgba8));
+}
+
+test "readRows canceled between bands gives the rows before it, then Canceled, then the rest" {
+    const width = 3;
+    const height = 200;
+    const pixels = try testing.allocator.alloc(u8, width * height);
+    defer testing.allocator.free(pixels);
+    for (pixels, 0..) |*p, i| p.* = @truncate((i *% 2654435761) >> 7);
+    const view: aperture.View = .{ .width = .literal(width), .height = .literal(height), .format = .gray8, .stride = .fromRaw(width), .pixels = pixels };
+    var file: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer file.deinit();
+    try aperture.png.encode(testing.allocator, &file.writer, view, .{});
+    var r: std.Io.Reader = .fixed(file.written());
+    var d = try aperture.png.Decoder.init(testing.allocator, &r, .{});
+    defer d.deinit();
+    const out = try testing.allocator.alloc(u8, pixels.len);
+    defer testing.allocator.free(out);
+    // Canceled at the check before row 64, and re-armed for the next call.
+    var layer: Layer = .init(testing.io, .{ .after = 2 });
+    try testing.expectEqual(@as(u32, 64), try d.readRows(layer.io(), out, .fromRaw(width), .gray8));
+    try testing.expectEqual(@as(usize, 1), layer.state.recanceled);
+    try testing.expectError(error.Canceled, d.readRows(layer.io(), out[64 * width ..], .fromRaw(width), .gray8));
+    try testing.expectEqual(@as(usize, 1), layer.state.recanceled);
+    try testing.expectEqual(@as(u32, height - 64), try d.readRows(testing.io, out[64 * width ..], .fromRaw(width), .gray8));
+    try testing.expectEqualSlices(u8, pixels, out);
+    try testing.expectEqual(@as(u32, 0), try d.readRows(testing.io, out, .fromRaw(width), .gray8));
+}
+
+test "readRows of an interlaced image canceled at any point gives Canceled again, or every row" {
+    const file = record(@embedFile("pngsuite.corpus"), "basi6a16");
+    var whole_reader: std.Io.Reader = .fixed(file);
+    var whole = try aperture.decode(testing.allocator, testing.io, &whole_reader, .rgba8, .{});
+    defer whole.deinit();
+    const out = try testing.allocator.alloc(u8, whole.pixels.len);
+    defer testing.allocator.free(out);
+    var layer: Layer = .init(testing.io, .{ .after = 1 });
+    var after: usize = 1;
+    while (after < 100_000) : (after += 1) {
+        layer.state = .{ .after = after };
+        var r: std.Io.Reader = .fixed(file);
+        var d = try aperture.png.Decoder.init(testing.allocator, &r, .{});
+        defer d.deinit();
+        if (d.readRows(layer.io(), out, whole.stride, .rgba8)) |n| {
+            try testing.expectEqual(whole.height.raw(), n);
+            break;
+        } else |err| try testing.expectEqual(error.Canceled, err);
+        if (d.readRows(testing.io, out, whole.stride, .rgba8)) |n| {
+            // Canceled after the decode, before the first row.
+            try testing.expectEqual(whole.height.raw(), n);
+            try testing.expectEqualSlices(u8, whole.pixels, out);
+        } else |err| try testing.expectEqual(error.Canceled, err);
+    } else return error.TestUnexpectedResult;
+    try testing.expect(after > 2);
+}
+
+test "png: decode canceled at any point is Canceled again" {
+    const file = record(@embedFile("pngsuite.corpus"), "basn6a16");
+    const points = try everyCancel(file);
+    for (1..points + 1) |after| {
+        var layer: Layer = .init(testing.io, .{ .after = after });
+        var r: std.Io.Reader = .fixed(file);
+        var d = try aperture.png.Decoder.init(testing.allocator, &r, .{});
+        defer d.deinit();
+        try testing.expectError(error.Canceled, d.decode(layer.io(), .rgba8));
+        try testing.expectError(error.Canceled, d.decode(testing.io, .rgba8));
+    }
+}
+
+test "png: a frame canceled at any point is canceled for good" {
+    try everyFrameCancel(aperture.png.Decoder, @embedFile("muybridge.apng"));
 }
 
 test "pixel data past one band is inflated a band at a time, a cancel point between, and decodes whole" {

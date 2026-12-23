@@ -151,6 +151,10 @@ pub const Decoder = struct {
     next_seq: u32 = 0,
     default_read: bool = false,
     ended: bool = false,
+    /// Private: whether `readRows` has begun, and what stopped a call in
+    /// the pixel data, the input past where it stopped.
+    rows_begun: bool = false,
+    failed: ?ReadError = null,
     work: aegis.bounded.Budget(u64),
     /// Private: `readRows`'s inflate, for an image without interlacing.
     rows: ?RowStream = null,
@@ -390,10 +394,14 @@ pub const Decoder = struct {
         return rows.add(.fromRaw(filteredLen(d.header, d.header.width.raw(), d.header.height.raw()))) catch .fromRaw(std.math.maxInt(usize));
     }
 
-    /// The whole image in `want`, allocated from the decoder's allocator.
-    /// The whole image in `want`; `io` is checked for a cancel once per band of rows.
+    /// The whole image in `want`, allocated from the decoder's allocator;
+    /// `io` is checked for a cancel once per band of rows. The pixel data is
+    /// read from the input once: after an error in it (a cancel too), a later
+    /// call gives that error, and after its pixels were given, `Truncated`,
+    /// the input holding no more of them.
     pub fn decode(d: *Decoder, io: Io, want: pixel.PixelFormat) ReadError!Image {
         if (want == .indexed8 and d.header.colour != .palette) return error.Unsupported;
+        try d.unread();
         const w = d.header.width.raw();
         const h = d.header.height.raw();
         const stride = want.rowBytes(w);
@@ -408,7 +416,7 @@ pub const Decoder = struct {
         }
         errdefer if (palette) |p| d.gpa.free(p);
         var image: Image = .{ .gpa = d.gpa, .width = d.header.width, .height = d.header.height, .format = want, .stride = stride, .pixels = pixels, .palette = palette };
-        try d.decodeInto(io, image.mutable());
+        d.decodeInto(io, image.mutable()) catch |err| return d.stop(err);
         return image;
     }
 
@@ -417,36 +425,61 @@ pub const Decoder = struct {
     /// inflated row by row as the rows are asked for: the decoder holds its
     /// 32 KiB window, a row and the row before it. An interlaced image is
     /// decoded whole at the first call (Adam7's last pass fills every row)
-    /// and handed out after.
+    /// and handed out after. A cancel between bands of rows gives the rows
+    /// before it, and is the next call's `Canceled`, which takes no row: the
+    /// call after goes on from there. After an error in the pixel data (a
+    /// cancel in an interlaced image's decode too), every later call gives
+    /// that error.
     pub fn readRows(d: *Decoder, io: Io, out: []u8, stride: aegis.units.Bytes(usize), want: pixel.PixelFormat) ReadError!u32 {
         const row_bytes = want.rowBytes(d.header.width.raw());
         aegis.assert.invariant(stride.compare(row_bytes) != .lt, "rows are a stride apart, at least a row long");
         if (want == .indexed8 and d.header.colour != .palette) return error.Unsupported;
+        if (d.failed) |err| return err;
         // The rows start once; after the last, every call gives none.
-        if (!d.default_read) {
+        if (!d.rows_begun) {
+            try d.unread();
             if (d.header.interlaced) d.image = try d.decode(io, want) else d.rows = try d.startRows();
             d.rows_left = d.header.height.raw();
+            d.rows_begun = true;
         }
         const room: aegis.units.Bytes(usize) = .fromRaw(out.len);
         // The rows that fit: one, and one more for each stride after it.
         const past_first = room.sub(row_bytes) catch return 0;
         const after = past_first.ratio(stride) catch aegis.assert.never("a stride is at least a row, never zero");
         const n: u32 = @intCast(@min(d.rows_left, after +| 1));
-        for (0..n) |i| {
-            if (i % band_rows == 0) try io.checkCancel();
-            const at = stride.mul(i) catch aegis.assert.never("row i starts within out, which holds it");
+        var given: u32 = 0;
+        while (given < n) : (given += 1) {
+            if (given % band_rows == 0) io.checkCancel() catch |err| {
+                if (given == 0) return err;
+                // The rows given are the caller's: the next call is canceled.
+                io.recancel();
+                return given;
+            };
+            const at = stride.mul(given) catch aegis.assert.never("a row given starts within out, which holds it");
             const dst = out[at.raw()..][0..row_bytes.raw()];
-            if (d.image) |*image| @memcpy(dst, image.view().row(d.next_row + i)) else try d.nextRow(want, dst);
+            if (d.image) |*image| @memcpy(dst, image.view().row(d.next_row)) else d.nextRow(want, dst) catch |err| return d.stop(err);
+            d.next_row += 1;
+            d.rows_left -= 1;
         }
-        d.next_row += n;
-        d.rows_left -= n;
-        if (d.rows_left == 0 and d.rows != null) try d.endRows();
-        return n;
+        if (d.rows_left == 0 and d.rows != null) d.endRows() catch |err| return d.stop(err);
+        return given;
+    }
+
+    /// Keep `err`, which left the input in the middle of what it stopped in:
+    /// every later call gives it again.
+    fn stop(d: *Decoder, err: ReadError) ReadError {
+        d.failed = err;
+        return err;
+    }
+
+    /// Refuse where an earlier call stopped in the pixel data or took it.
+    fn unread(d: *const Decoder) ReadError!void {
+        if (d.failed) |err| return err;
+        if (d.default_read) return d.chunk.fail(error.Truncated, .truncated, d.chunk.offset);
     }
 
     /// Start inflating the first IDAT chunk, its data unread.
     fn startRows(d: *Decoder) ReadError!RowStream {
-        d.default_read = true;
         d.first_idat_start = d.chunk.chunkStart();
         const rb = d.header.rowBytes(d.header.width.raw());
         const options: warp.Inflate.Options = .{ .accept = .zlib };
@@ -461,6 +494,7 @@ pub const Decoder = struct {
         errdefer d.gpa.free(buf);
         @memset(buf, 0);
         const inflate = warp.Inflate.init(window, options) catch aegis.assert.never("a window of the options' length, which are valid");
+        d.default_read = true;
         return .{ .inflate = inflate, .window = window, .buf = buf, .prior = buf[0 .. 1 + rb], .current = buf[1 + rb ..][0 .. 1 + rb], .scratch = buf[2 * (1 + rb) ..] };
     }
 
@@ -566,14 +600,14 @@ pub const Decoder = struct {
         }
     }
 
-    /// The image into `out`; what it is decoded through is freed here, and
-    /// its charge given back.
+    /// The image into `out`, its data not read before (`unread`); what it is
+    /// decoded through is freed here, and its charge given back.
     fn decodeInto(d: *Decoder, io: Io, out: Image.Mutable) ReadError!void {
         const held = d.budget;
         defer d.budget = held;
+        d.default_read = true;
         const idat = try d.gatherData();
         defer d.gpa.free(idat);
-        d.default_read = true;
         try d.pixelsInto(io, idat, d.first_idat_start, out);
     }
 
@@ -687,16 +721,24 @@ pub const Decoder = struct {
     /// how it was drawn. A still PNG is one frame; an APNG's frames come
     /// one call each. Null after the last. Each frame's composited pixels
     /// are charged to `Limits.work` before it is decoded; its decoding has
-    /// what remains of `Limits.memory`, given back after. Use either this or
+    /// what remains of `Limits.memory`, given back after. After an error (a
+    /// cancel too), every later call gives that error. Use either this or
     /// `decode`/`readRows` on one decoder, not both.
     pub fn nextFrame(d: *Decoder, io: Io, out: Image.Mutable) ReadError!?FrameInfo {
         aegis.assert.invariant(out.width.eql(d.header.width) and out.height.eql(d.header.height), "a frame is written at the canvas's size");
         if (out.format == .indexed8) return error.Unsupported;
+        if (d.failed) |err| return err;
         if (d.ended) return null;
+        return d.composite(io, out) catch |err| return d.stop(err);
+    }
+
+    /// The next frame onto the canvas and into `out`; null after the last.
+    fn composite(d: *Decoder, io: Io, out: Image.Mutable) ReadError!?FrameInfo {
         const whole: Frames.Rect = .{ .x = 0, .y = 0, .width = d.header.width.raw(), .height = d.header.height.raw() };
         const anim = d.anim orelse {
-            d.ended = true;
+            try d.unread();
             try d.decodeInto(io, out);
+            d.ended = true;
             return .{ .rect = whole, .delay = .{ .num = 0, .den = 0 }, .dispose = .none, .blend = .source };
         };
         if (d.frames == null) {
