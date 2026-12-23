@@ -218,6 +218,26 @@ test "tRNS's colour key is its samples' low bits, as many as the image's depth" 
     }
 }
 
+test "decode reads through a buffer of 12 bytes, and a Decoder through one of a byte" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    var prng: std.Random.DefaultPrng = .init(15);
+    const image = try randomImage(gpa, prng.random(), .rgb8, 9, 7, 0);
+    const calls = [_]testing.Reader.Call{.{ .buffer = try encoded(gpa, image.view(), .{}) }};
+    var buffer: [12]u8 = undefined;
+    var r: testing.Reader = .init(&buffer, &calls);
+    const whole = try aperture.decode(gpa, testing.io, &r.interface, .rgb8, .{});
+    try testing.expectEqualSlices(u8, image.pixels, whole.pixels);
+
+    var byte: [1]u8 = undefined;
+    var r1: testing.Reader = .init(&byte, &calls);
+    var d: aperture.png.Decoder = try .init(gpa, &r1.interface, .{});
+    defer d.deinit();
+    const again = try d.decode(testing.io, .rgb8);
+    try testing.expectEqualSlices(u8, image.pixels, again.pixels);
+}
+
 test "decoding allocates nothing it does not free" {
     var prng: std.Random.DefaultPrng = .init(13);
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);

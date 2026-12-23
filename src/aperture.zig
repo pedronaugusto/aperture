@@ -65,7 +65,10 @@ pub const DecodeError = png.InitError || png.ReadError || gif.InitError || gif.R
 
 /// One-shot: the format from the first bytes, its header, then the whole
 /// image converted to `want`. `io` is checked for a cancel once per band of
-/// the image's rows (`error.Canceled`).
+/// the image's rows (`error.Canceled`). The first bytes are peeked, so
+/// `reader`'s buffer holds at least 12, unless it is the whole input
+/// (`Reader.fixed`), which may be shorter; a format's own `Decoder` needs
+/// a buffer of at least a byte.
 pub fn decode(gpa: Allocator, io: Io, reader: *Io.Reader, want: PixelFormat, options: DecodeOptions) DecodeError!Image {
     const prefix = reader.peek(12) catch |err| switch (err) {
         error.EndOfStream => reader.buffered(),
