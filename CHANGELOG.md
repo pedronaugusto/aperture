@@ -29,6 +29,8 @@ All notable changes to aperture are documented here. The format follows
   which are decoded, before any of them is read.
 - GIF: `gif.Decoder.nextFrame` after an error, a cancel included, gives that error again.
   `gif.Decoder.decode` after the last frame gives the canvas as that frame left it.
+- PNG: what an APNG frame is decoded through is given back to `Limits.memory` once the frame is composited, so an
+  animation of any length decodes within the memory its canvas and one frame need.
 
 ## [0.1.2] - 2026-12-20
 

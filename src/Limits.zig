@@ -15,7 +15,8 @@ pub const Scan = struct {};
 pixels: aegis.units.Count(Pixel, u64) = .fromRaw(1 << 28),
 /// Output pixels across every frame, composited canvases included.
 work: aegis.units.Count(Pixel, u64) = .fromRaw(1 << 32),
-/// Every allocation together.
+/// Every allocation together; an animation frame's own are given back once
+/// it is composited.
 memory: aegis.units.Bytes(usize) = .literal("1GiB"),
 frames: aegis.units.Count(Frame, u32) = .fromRaw(1 << 16),
 /// JPEG scans; encoders write about ten for a progressive file, at most one

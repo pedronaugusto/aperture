@@ -566,7 +566,11 @@ pub const Decoder = struct {
         }
     }
 
+    /// The image into `out`; what it is decoded through is freed here, and
+    /// its charge given back.
     fn decodeInto(d: *Decoder, io: Io, out: Image.Mutable) ReadError!void {
+        const held = d.budget;
+        defer d.budget = held;
         const idat = try d.gatherData();
         defer d.gpa.free(idat);
         d.default_read = true;
@@ -682,7 +686,8 @@ pub const Decoder = struct {
     /// image's size, any format but `indexed8`); its rectangle, delay and
     /// how it was drawn. A still PNG is one frame; an APNG's frames come
     /// one call each. Null after the last. Each frame's composited pixels
-    /// are charged to `Limits.work` before it is decoded. Use either this or
+    /// are charged to `Limits.work` before it is decoded; its decoding has
+    /// what remains of `Limits.memory`, given back after. Use either this or
     /// `decode`/`readRows` on one decoder, not both.
     pub fn nextFrame(d: *Decoder, io: Io, out: Image.Mutable) ReadError!?FrameInfo {
         aegis.assert.invariant(out.width.eql(d.header.width) and out.height.eql(d.header.height), "a frame is written at the canvas's size");
@@ -698,6 +703,9 @@ pub const Decoder = struct {
             try d.charge(Frames.memory(d.header.width, d.header.height).raw());
             d.frames = try Frames.init(d.gpa, d.header.width, d.header.height);
         }
+        // The canvas stays; what a frame is decoded through is freed on return.
+        const held = d.budget;
+        defer d.budget = held;
         var control: FrameInfo = undefined;
         var data: []u8 = &.{};
         var at: u64 = 0;

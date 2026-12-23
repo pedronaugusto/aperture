@@ -95,6 +95,20 @@ test "APNG: muybridge's frames all decode, and a work limit stops them by name" 
     try testing.expectEqual(aperture.Diagnostic.Reason.limit, diag.reason);
 }
 
+test "APNG: a frame's memory is given back once it is composited, however many frames there are" {
+    var r: std.Io.Reader = .fixed(muybridge);
+    // muybridge's 15 frames of 30 by 20: room for its canvas (twice 8 bytes a
+    // pixel) and one frame (its pixels, 8 bytes each, its rows and its data).
+    const limit = 2 * 30 * 20 * 8 + 2 * 30 * 20 * 8;
+    var d: aperture.png.Decoder = try .init(testing.allocator, &r, .{ .limits = .{ .memory = .fromRaw(limit) } });
+    defer d.deinit();
+    try testing.expectEqual(@as(?u32, 15), d.info().frames);
+    var canvas = try frameImage(testing.allocator, &d, .rgba8);
+    defer canvas.deinit();
+    for (0..15) |_| _ = (try d.nextFrame(testing.io, canvas.mutable())).?;
+    try testing.expectEqual(@as(?aperture.png.FrameInfo, null), try d.nextFrame(testing.io, canvas.mutable()));
+}
+
 test "a still PNG is one frame" {
     var px = [_]u8{ 1, 2, 3, 4, 5, 6 };
     const view: aperture.View = .{ .width = .literal(2), .height = .literal(1), .format = .rgb8, .stride = .fromRaw(6), .pixels = &px };
