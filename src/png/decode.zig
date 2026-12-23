@@ -765,6 +765,8 @@ pub const Decoder = struct {
         }
         if (!have) while (true) {
             const c = try d.nextChunk() orelse {
+                // The input ends without IEND: cut, if frames are owed.
+                if (d.frame_index < anim.frames) return d.chunk.fail(error.Truncated, .truncated, d.chunk.offset);
                 d.ended = true;
                 return null;
             };

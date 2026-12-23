@@ -109,6 +109,23 @@ test "APNG: a frame's memory is given back once it is composited, however many f
     try testing.expectEqual(@as(?aperture.png.FrameInfo, null), try d.nextFrame(testing.io, canvas.mutable()));
 }
 
+test "APNG: input that ends between chunks with frames owed is Truncated, not the animation's end" {
+    // Cut where the third fcTL chunk starts: two frames whole.
+    var cut: usize = 0;
+    for (0..3) |_| cut = std.mem.findPos(u8, red_blue, cut + 1, "fcTL").?;
+    cut -= 4;
+    var diag: aperture.Diagnostic = .{};
+    var r: std.Io.Reader = .fixed(red_blue[0..cut]);
+    var d: aperture.png.Decoder = try .init(testing.allocator, &r, .{ .diagnostic = &diag });
+    defer d.deinit();
+    var canvas = try frameImage(testing.allocator, &d, .rgba8);
+    defer canvas.deinit();
+    for (0..2) |_| _ = (try d.nextFrame(testing.io, canvas.mutable())).?;
+    try testing.expectError(error.Truncated, d.nextFrame(testing.io, canvas.mutable()));
+    try testing.expectEqual(aperture.Diagnostic.Reason.truncated, diag.reason);
+    try testing.expectEqual(@as(u64, cut), diag.offset.raw());
+}
+
 test "a still PNG is one frame" {
     var px = [_]u8{ 1, 2, 3, 4, 5, 6 };
     const view: aperture.View = .{ .width = .literal(2), .height = .literal(1), .format = .rgb8, .stride = .fromRaw(6), .pixels = &px };
