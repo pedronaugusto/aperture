@@ -21,6 +21,8 @@ All notable changes to aperture are documented here. The format follows
   first scan past it is read.
 - JPEG: `jpeg.Decoder.samples` and `decode` called again after an error, a cancel included, give that error again.
 - WebP: an animation whose RIFF chunk ends inside its VP8X chunk is refused as `Invalid`.
+- WebP: `Info.orientation` of a still image is read from the file's first EXIF chunk wherever it stands, after the image
+  too, where the container's order puts it.
 
 ## [0.1.2] - 2026-12-20
 

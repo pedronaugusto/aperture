@@ -232,6 +232,46 @@ test "a VP8X canvas must be the image's size, as libwebp has it" {
     }
 }
 
+test "a still's EXIF orientation is read after its image, where encoders write it, and before" {
+    const all = try records(testing.allocator);
+    defer testing.allocator.free(all);
+    const image = for (all) |rec| {
+        if (std.mem.startsWith(u8, rec[0], "16x16-smooth") and std.mem.endsWith(u8, rec[0], "-lossless")) break rec[1][12..];
+    } else return error.TestUnexpectedResult;
+    const Orientation = aperture.Orientation;
+    // Orientation 6 and 3, each a TIFF block of one entry.
+    const six = "EXIF\x16\x00\x00\x00II\x2a\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00\x06\x00\x00\x00";
+    const three = "EXIF\x16\x00\x00\x00II\x2a\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00\x03\x00\x00\x00";
+    // A chunk of an odd size, padded, and one that says it is longer than the file.
+    const xmp = "XMP \x03\x00\x00\x00<x>\x00";
+    const long = "XMP \xff\xff\x00\x00<x>\x00";
+    const Laid = struct { before: []const u8, after: []const u8, want: Orientation };
+    for ([_]Laid{
+        .{ .before = "", .after = "", .want = .normal },
+        .{ .before = "", .after = six, .want = .rotate_90 },
+        .{ .before = "", .after = xmp ++ six, .want = .rotate_90 },
+        .{ .before = six, .after = "", .want = .rotate_90 },
+        // The first is the file's.
+        .{ .before = six, .after = three, .want = .rotate_90 },
+        .{ .before = "", .after = six ++ three, .want = .rotate_90 },
+        // Damage after the image costs the orientation, not the image.
+        .{ .before = "", .after = long ++ six, .want = .normal },
+        .{ .before = "", .after = six[0..20], .want = .normal },
+    }) |laid| {
+        const chunks = try std.mem.concat(testing.allocator, u8, &.{ laid.before, image, laid.after });
+        defer testing.allocator.free(chunks);
+        const file = try extended(testing.allocator, chunks, 16, 16);
+        defer testing.allocator.free(file);
+        file[20] = 0x08; // VP8X says the file has EXIF
+        var r: std.Io.Reader = .fixed(file);
+        var d = try aperture.webp.Decoder.init(testing.allocator, &r, .{});
+        defer d.deinit();
+        try testing.expectEqual(laid.want, d.info().orientation);
+        var decoded = try d.decode(testing.io, .rgba8);
+        decoded.deinit();
+    }
+}
+
 test "an animation whose RIFF chunk ends inside its VP8X chunk is refused" {
     const header = "RIFF\x00\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00";
     for ([_][]const u8{ header, header ++ "ANIM\x06\x00\x00\x00\x00\x00\x00\x00\x00\x00" }) |whole| {
