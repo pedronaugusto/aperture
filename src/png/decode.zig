@@ -800,7 +800,11 @@ pub const Decoder = struct {
         defer d.gpa.free(pixels);
         const frame: Image.Mutable = .{ .width = fw, .height = fh, .format = .rgba16, .stride = stride, .pixels = pixels };
         try d.pixelsInto(io, data, at, frame);
-        frames.draw(control.rect, control.dispose, control.blend, frame.view(), d.frame_index == 0);
+        frames.begin(control.rect, control.dispose, d.frame_index == 0);
+        for (0..control.rect.height) |i| {
+            if (i % band_rows == 0) try io.checkCancel();
+            frames.drawRow(control.rect, i, control.blend, frame.view().row(i));
+        }
         d.frame_index += 1;
 
         const canvas = frames.view();

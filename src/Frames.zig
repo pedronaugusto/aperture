@@ -142,21 +142,25 @@ pub fn clear(f: *Frames) void {
 pub fn draw(f: *Frames, rect: Rect, dispose: Dispose, blend: Blend, frame: Image.View, first: bool) void {
     aegis.assert.invariant(f.holds(rect), "a frame lies within the canvas (its decoder checks it)");
     f.begin(rect, dispose, first);
-    for (0..rect.height) |i| {
-        const src = frame.row(i);
-        const dst = f.row(rect.y + i)[rect.x * 8 ..][0 .. rect.width * 8];
-        switch (blend) {
-            .source => @memcpy(dst, src[0 .. rect.width * 8]),
-            .over => for (0..rect.width) |x| {
-                const s = pixel.get(.rgba16, src, x, null);
-                if (s[3] == 0) continue;
-                if (s[3] == 65535) {
-                    pixel.put(.rgba16, dst, x, s);
-                    continue;
-                }
-                pixel.put(.rgba16, dst, x, over(s, pixel.get(.rgba16, dst, x, null)));
-            },
-        }
+    for (0..rect.height) |i| f.drawRow(rect, i, blend, frame.row(i));
+}
+
+/// Row `i` of the frame at `rect` (after `begin`), its `rgba16` pixels
+/// `src`, blended into the canvas: `draw` a row at a time, for a decoder
+/// that checks for a cancel between them.
+pub fn drawRow(f: *Frames, rect: Rect, i: usize, blend: Blend, src: []const u8) void {
+    const dst = f.row(rect.y + i)[rect.x * 8 ..][0 .. rect.width * 8];
+    switch (blend) {
+        .source => @memcpy(dst, src[0 .. rect.width * 8]),
+        .over => for (0..rect.width) |x| {
+            const s = pixel.get(.rgba16, src, x, null);
+            if (s[3] == 0) continue;
+            if (s[3] == 65535) {
+                pixel.put(.rgba16, dst, x, s);
+                continue;
+            }
+            pixel.put(.rgba16, dst, x, over(s, pixel.get(.rgba16, dst, x, null)));
+        },
     }
 }
 
@@ -177,4 +181,26 @@ test "over: an opaque source replaces, a clear one leaves, half over clear keeps
     const testing = std.testing;
     try testing.expectEqual(pixel.Rgba16{ 1, 2, 3, 65535 }, over(.{ 1, 2, 3, 65535 }, .{ 9, 9, 9, 65535 }));
     try testing.expectEqual(pixel.Rgba16{ 500, 600, 700, 32768 }, over(.{ 500, 600, 700, 32768 }, .{ 0, 0, 0, 0 }));
+}
+
+test "draw: a frame's rows land in its rectangle, replacing the canvas or over it" {
+    const testing = std.testing;
+    var f: Frames = try .init(testing.allocator, .literal(2), .literal(3));
+    defer f.deinit();
+    const red: pixel.Rgba16 = .{ 65535, 0, 0, 65535 };
+    const clear_: pixel.Rgba16 = .{ 0, 0, 0, 0 };
+    var px: [16]u8 = undefined;
+    pixel.put(.rgba16, px[0..8], 0, red);
+    pixel.put(.rgba16, px[8..16], 0, clear_);
+    const frame: Image.View = .{ .width = .literal(1), .height = .literal(2), .format = .rgba16, .stride = .fromRaw(8), .pixels = &px };
+    const rect: Rect = .{ .x = 1, .y = 1, .width = 1, .height = 2 };
+    f.draw(rect, .none, .source, frame, true);
+    try testing.expectEqual(clear_, pixel.get(.rgba16, f.row(0), 1, null));
+    try testing.expectEqual(clear_, pixel.get(.rgba16, f.row(1), 0, null));
+    try testing.expectEqual(red, pixel.get(.rgba16, f.row(1), 1, null));
+    try testing.expectEqual(clear_, pixel.get(.rgba16, f.row(2), 1, null));
+    // Its clear second row, a row higher and over the red one, leaves it.
+    f.draw(.{ .x = 1, .y = 0, .width = 1, .height = 2 }, .none, .over, frame, false);
+    try testing.expectEqual(red, pixel.get(.rgba16, f.row(0), 1, null));
+    try testing.expectEqual(red, pixel.get(.rgba16, f.row(1), 1, null));
 }

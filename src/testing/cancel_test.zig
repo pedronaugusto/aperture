@@ -270,15 +270,15 @@ fn clearImage(out: *std.Io.Writer.Allocating, height: u32) ![2][]const u8 {
     return .{ file[16..29], file[idat + 4 ..][0..std.mem.readInt(u32, file[idat - 4 ..][0..4], .big)] };
 }
 
-/// The cancel points of the one frame, a pixel, of an APNG 1 pixel wide and
-/// `height` tall whose default image is no frame.
-fn framePoints(height: u32) !usize {
+/// The cancel points of the one frame, `frame_height` tall, of an APNG
+/// `height` tall whose default image is no frame, both 1 pixel wide.
+fn framePoints(height: u32, frame_height: u32) !usize {
     var tall: std.Io.Writer.Allocating = .init(testing.allocator);
     defer tall.deinit();
     const canvas_parts = try clearImage(&tall, height);
-    var dot: std.Io.Writer.Allocating = .init(testing.allocator);
-    defer dot.deinit();
-    const frame_parts = try clearImage(&dot, 1);
+    var drawn: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer drawn.deinit();
+    const frame_parts = try clearImage(&drawn, frame_height);
 
     var file: std.Io.Writer.Allocating = .init(testing.allocator);
     defer file.deinit();
@@ -287,8 +287,10 @@ fn framePoints(height: u32) !usize {
     try pngChunk(w, "IHDR", canvas_parts[0]);
     try pngChunk(w, "acTL", "\x00\x00\x00\x01\x00\x00\x00\x00");
     try pngChunk(w, "IDAT", canvas_parts[1]);
-    // Sequence 0, 1 by 1 at 0, 0, a delay of 1/1, no disposal, no blending.
-    try pngChunk(w, "fcTL", "\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x01\x00\x00");
+    // Sequence 0, its size at 0, 0, a delay of 1/1, no disposal, no blending.
+    var control = "\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x01\x00\x00".*;
+    std.mem.writeInt(u32, control[8..12], frame_height, .big);
+    try pngChunk(w, "fcTL", &control);
     const data = try std.mem.concat(testing.allocator, u8, &.{ "\x00\x00\x00\x01", frame_parts[1] });
     defer testing.allocator.free(data);
     try pngChunk(w, "fdAT", data);
@@ -306,7 +308,12 @@ fn framePoints(height: u32) !usize {
 
 test "an APNG's canvas is written out a band of rows at a time, a cancel point before each" {
     // Nine bands of 64 rows more, the same frame drawn.
-    try testing.expectEqual(try framePoints(64) + 9, try framePoints(640));
+    try testing.expectEqual(try framePoints(64, 1) + 9, try framePoints(640, 1));
+}
+
+test "an APNG's frame is converted, then drawn, a band of rows at a time, a cancel point before each" {
+    // Nine bands of 64 rows more, each met twice, on the same canvas.
+    try testing.expectEqual(try framePoints(640, 64) + 2 * 9, try framePoints(640, 640));
 }
 
 test "pixel data past one band is inflated a band at a time, a cancel point between, and decodes whole" {

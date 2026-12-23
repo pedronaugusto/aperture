@@ -24,7 +24,8 @@ All notable changes to aperture are documented here. The format follows
 - WebP: `Info.orientation` of a still image is read from the file's first EXIF chunk wherever it stands, after the image
   too, where the container's order puts it.
 - WebP: `webp.Decoder.decode` gives the image (an animation's first frame) on every call, after `nextFrame` has read the
-  last frame and after an error too. `nextFrame` after an error, a cancel included, gives that error again. What a still image is decoded through is given back to `Limits.memory`.
+  last frame and after an error too. `nextFrame` after an error, a cancel included, gives that error again. What a still
+  image is decoded through is given back to `Limits.memory`.
 - GIF: a frame larger than the canvas is held to `Limits.pixels` and charged to `Limits.work` by its own pixels, all of
   which are decoded, before any of them is read.
 - GIF: `gif.Decoder.nextFrame` after an error, a cancel included, gives that error again.
@@ -35,7 +36,8 @@ All notable changes to aperture are documented here. The format follows
   call, and the call after goes on from there. After an error in the pixel data, a cancel in it included, `decode`,
   `readRows` and `nextFrame` give that error again. Pixels are read once: `decode` after them is `Truncated`.
 - PNG: an APNG whose input ends between chunks before the frames acTL declares, without IEND, is `Truncated`.
-- PNG: `nextFrame` checks for a cancel once per band of the canvas's rows as it writes them out, as GIF's and WebP's do.
+- PNG: `nextFrame` checks for a cancel once per band of an APNG frame's rows as it draws them (`Frames.drawRow`, new, a row
+  of `Frames.draw`), and of the canvas's rows as it writes them out, as GIF's and WebP's do.
 
 ## [0.1.2] - 2026-12-20
 
