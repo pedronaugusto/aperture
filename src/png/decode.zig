@@ -805,6 +805,7 @@ pub const Decoder = struct {
 
         const canvas = frames.view();
         for (0..canvas.height.raw()) |y| {
+            if (y % band_rows == 0) try io.checkCancel();
             const src = canvas.row(y);
             const dst = out.row(y);
             if (out.format == .rgba16) @memcpy(dst, src) else for (0..canvas.width.raw()) |x| {

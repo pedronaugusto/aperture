@@ -6,6 +6,7 @@ const std = @import("std");
 const testing = std.testing;
 const aperture = @import("../aperture.zig");
 const shakedown = @import("shakedown");
+const warp = @import("warp");
 
 /// An `Io` whose `after`th cancel check, and every one after, is a cancel.
 const Cancel = struct {
@@ -243,6 +244,69 @@ test "png: decode canceled at any point is Canceled again" {
 
 test "png: a frame canceled at any point is canceled for good" {
     try everyFrameCancel(aperture.png.Decoder, @embedFile("muybridge.apng"));
+}
+
+/// A chunk of `kind` holding `data`, its CRC after it.
+fn pngChunk(out: *std.Io.Writer, kind: *const [4]u8, data: []const u8) !void {
+    var word: [4]u8 = undefined;
+    std.mem.writeInt(u32, &word, @intCast(data.len), .big);
+    try out.writeAll(&word);
+    try out.writeAll(kind);
+    try out.writeAll(data);
+    std.mem.writeInt(u32, &word, warp.crc32(warp.crc32(0, kind), data), .big);
+    try out.writeAll(&word);
+}
+
+/// The IHDR and first IDAT chunks' data of a clear RGBA8 image, `out`
+/// holding its file.
+fn clearImage(out: *std.Io.Writer.Allocating, height: u32) ![2][]const u8 {
+    const pixels = try testing.allocator.alloc(u8, 4 * height);
+    defer testing.allocator.free(pixels);
+    @memset(pixels, 0);
+    const view: aperture.View = .{ .width = .literal(1), .height = try .init(height), .format = .rgba8, .stride = .fromRaw(4), .pixels = pixels };
+    try aperture.png.encode(testing.allocator, &out.writer, view, .{ .reduce = false });
+    const file = out.written();
+    const idat = std.mem.find(u8, file, "IDAT").?;
+    return .{ file[16..29], file[idat + 4 ..][0..std.mem.readInt(u32, file[idat - 4 ..][0..4], .big)] };
+}
+
+/// The cancel points of the one frame, a pixel, of an APNG 1 pixel wide and
+/// `height` tall whose default image is no frame.
+fn framePoints(height: u32) !usize {
+    var tall: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer tall.deinit();
+    const canvas_parts = try clearImage(&tall, height);
+    var dot: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer dot.deinit();
+    const frame_parts = try clearImage(&dot, 1);
+
+    var file: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer file.deinit();
+    const w = &file.writer;
+    try w.writeAll("\x89PNG\r\n\x1a\n");
+    try pngChunk(w, "IHDR", canvas_parts[0]);
+    try pngChunk(w, "acTL", "\x00\x00\x00\x01\x00\x00\x00\x00");
+    try pngChunk(w, "IDAT", canvas_parts[1]);
+    // Sequence 0, 1 by 1 at 0, 0, a delay of 1/1, no disposal, no blending.
+    try pngChunk(w, "fcTL", "\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x01\x00\x00");
+    const data = try std.mem.concat(testing.allocator, u8, &.{ "\x00\x00\x00\x01", frame_parts[1] });
+    defer testing.allocator.free(data);
+    try pngChunk(w, "fdAT", data);
+    try pngChunk(w, "IEND", "");
+
+    var r: std.Io.Reader = .fixed(file.written());
+    var d = try aperture.png.Decoder.init(testing.allocator, &r, .{});
+    defer d.deinit();
+    var canvas = try canvasOf(d.info());
+    defer canvas.deinit();
+    var layer: Layer = .init(testing.io, .{ .after = std.math.maxInt(usize) });
+    _ = (try d.nextFrame(layer.io(), canvas.mutable())).?;
+    return layer.state.calls;
+}
+
+test "an APNG's canvas is written out a band of rows at a time, a cancel point before each" {
+    // Nine bands of 64 rows more, the same frame drawn.
+    try testing.expectEqual(try framePoints(64) + 9, try framePoints(640));
 }
 
 test "pixel data past one band is inflated a band at a time, a cancel point between, and decodes whole" {
