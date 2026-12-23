@@ -139,6 +139,8 @@ pub const Decoder = struct {
     budget: aegis.bounded.Budget(usize),
     metadata: u32 = 0,
     samples_out: ?[]u8 = null,
+    /// Private: what stopped `samples`, the input past where it stopped.
+    failed: ?ReadError = null,
 
     /// Read SOI and every segment up to and including the first scan's
     /// header.
@@ -412,10 +414,20 @@ pub const Decoder = struct {
 
     /// Every scan's data, then the samples libjpeg-turbo gives: 1 (gray),
     /// 3 (RGB) or 4 (CMYK) a pixel. Borrowed from the decoder. `io` is
-    /// checked for a cancel once per band of rows.
+    /// checked for a cancel once per band of rows. They are read once: a
+    /// later call gives the same samples, or, after an error (a cancel too),
+    /// the same error.
     pub fn samples(d: *Decoder, io: Io) ReadError!Samples {
-        const nc: u3 = d.count;
-        if (d.samples_out) |s| return .{ .data = s, .components = nc };
+        if (d.failed) |err| return err;
+        const data = d.samples_out orelse (d.everyScan(io) catch |err| {
+            d.failed = err;
+            return err;
+        });
+        return .{ .data = data, .components = d.count };
+    }
+
+    /// Every scan into the coefficients, and the samples they render to.
+    fn everyScan(d: *Decoder, io: Io) ReadError![]u8 {
         for (d.components[0..d.count]) |*c| {
             const n = @as(usize, c.blocks_w) * c.blocks_h * 64;
             try d.charge(n * 2);
@@ -434,7 +446,7 @@ pub const Decoder = struct {
             try d.scan(io, s);
             try d.untilScan();
         }
-        return .{ .data = try d.render(io), .components = nc };
+        return d.render(io);
     }
 
     /// Segments after a scan, up to the next scan's header or EOI. What
@@ -680,7 +692,8 @@ pub const Decoder = struct {
 
     /// The image in `want` (not `indexed8`), allocated from the decoder's
     /// allocator. CMYK becomes RGB: each channel its complement weighted by
-    /// black's, Adobe's inverted samples read as they are stored.
+    /// black's, Adobe's inverted samples read as they are stored. The
+    /// samples are read as `samples` reads them: once, or the same error.
     pub fn decode(d: *Decoder, io: Io, want: pixel.PixelFormat) ReadError!Image {
         if (want == .indexed8) return error.Unsupported;
         const s = try d.samples(io);

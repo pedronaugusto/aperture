@@ -19,6 +19,7 @@ All notable changes to aperture are documented here. The format follows
   `Limits.memory`.
 - JPEG: `Limits.scans` holds sequential files as it holds progressive ones: a file of more scans is `TooLarge` before the
   first scan past it is read.
+- JPEG: `jpeg.Decoder.samples` and `decode` called again after an error, a cancel included, give that error again.
 
 ## [0.1.2] - 2026-12-20
 

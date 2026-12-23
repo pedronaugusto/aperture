@@ -72,6 +72,27 @@ test "every cancel point of each format's decode returns Canceled, with nothing 
     }
 }
 
+test "jpeg: samples canceled at any point gives the same error when called again" {
+    const file = record(@embedFile("jpeg.corpus"), "testorig-422-baseline-q100");
+    var layer: Layer = .init(testing.io, .{ .after = 1 });
+    var after: usize = 1;
+    while (after < 100_000) : (after += 1) {
+        layer.state = .{ .after = after };
+        var r: std.Io.Reader = .fixed(file);
+        var d = try aperture.jpeg.Decoder.init(testing.allocator, &r, .{});
+        defer d.deinit();
+        if (d.samples(layer.io())) |first| {
+            // Read whole: the same samples again.
+            const again = try d.samples(testing.io);
+            try testing.expectEqual(first.data.ptr, again.data.ptr);
+            break;
+        } else |err| try testing.expectEqual(error.Canceled, err);
+        try testing.expectError(error.Canceled, d.samples(testing.io));
+        try testing.expectError(error.Canceled, d.decode(testing.io, .rgb8));
+    } else return error.TestUnexpectedResult;
+    try testing.expect(after > 2);
+}
+
 test "readRows stops at a cancel between bands of rows, and goes on after one" {
     const file = record(@embedFile("pngsuite.corpus"), "basn6a16");
     var r: std.Io.Reader = .fixed(file);
