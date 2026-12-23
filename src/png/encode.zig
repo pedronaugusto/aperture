@@ -54,6 +54,14 @@ fn indexDepth(n: usize) u5 {
     return if (n <= 2) 1 else if (n <= 4) 2 else if (n <= 16) 4 else 8;
 }
 
+/// One past the highest index in `image`'s (`indexed8`) pixels, which may
+/// lie past its palette.
+fn indexCount(image: Image.View) usize {
+    var highest: u8 = 0;
+    for (0..image.height.raw()) |y| highest = @max(highest, std.mem.max(u8, image.row(y)));
+    return @as(usize, highest) + 1;
+}
+
 fn key(c: [4]u8) u32 {
     return std.mem.readInt(u32, &c, .little);
 }
@@ -62,12 +70,13 @@ fn key(c: [4]u8) u32 {
 /// where every pixel is opaque, gray where every pixel is, 8 bits where
 /// every 16-bit sample is an 8-bit one widened, gray at 1, 2 or 4 bits where
 /// every value is exact there, and a palette where colour or alpha leaves
-/// at most 256 colours.
+/// at most 256 colours. An indexed image keeps its palette, at the fewest
+/// bits that hold every entry and every index its pixels have.
 fn targetOf(gpa: Allocator, image: Image.View, reduce: bool, palette_out: *std.ArrayList([4]u8)) Error!Target {
     const f = image.format;
     if (f == .indexed8) {
         const p = image.palette orelse aegis.assert.never("an indexed view carries its palette");
-        return .{ .colour = .palette, .depth = if (reduce) indexDepth(p.len) else 8, .palette = p };
+        return .{ .colour = .palette, .depth = if (reduce) indexDepth(@max(p.len, indexCount(image))) else 8, .palette = p };
     }
     var alpha = f.hasAlpha();
     var colour = switch (f) {

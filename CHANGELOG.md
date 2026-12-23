@@ -38,6 +38,8 @@ All notable changes to aperture are documented here. The format follows
 - PNG: an APNG whose input ends between chunks before the frames acTL declares, without IEND, is `Truncated`.
 - PNG: a tRNS colour key is read by its samples' low bits, as many as the image's bit depth, as PNG has it: a key with
   higher bits set makes its colour transparent.
+- PNG: `png.encode` with `reduce` writes an `indexed8` image at a bit depth that holds every index its pixels have, those
+  past its palette too, so each comes back as it was.
 - PNG: `nextFrame` checks for a cancel once per band of an APNG frame's rows as it draws them (`Frames.drawRow`, new, a row
   of `Frames.draw`), and of the canvas's rows as it writes them out, as GIF's and WebP's do.
 

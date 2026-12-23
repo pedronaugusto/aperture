@@ -95,6 +95,22 @@ test "a reduced image is smaller and decodes to the same pixels in the source's 
     try testing.expectEqual(aperture.PixelFormat.gray8, d.info().native);
 }
 
+test "an indexed image is reduced to a depth that holds every index, those past its palette too" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    for ([_][2]u8{ .{ 1, 1 }, .{ 2, 2 }, .{ 5, 4 }, .{ 16, 8 } }) |case| {
+        const last, const depth = case;
+        const indices = [_]u8{ 0, 1, 0, last };
+        const view: aperture.View = .{ .width = .literal(2), .height = .literal(2), .format = .indexed8, .stride = .fromRaw(2), .pixels = &indices, .palette = &.{ .{ 10, 20, 30, 255 }, .{ 40, 50, 60, 255 } } };
+        const bytes = try encoded(gpa, view, .{});
+        try testing.expectEqual(depth, bytes[24]);
+        const back = try decoded(gpa, bytes, .indexed8, .{});
+        try testing.expectEqualSlices(u8, &indices, back.pixels);
+        try testing.expectEqualSlices([4]u8, view.palette.?, back.palette.?);
+    }
+}
+
 test "a file that is not a PNG, or whose header breaks PNG's rules, is refused with the reason" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
