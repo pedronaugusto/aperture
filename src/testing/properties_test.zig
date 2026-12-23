@@ -141,8 +141,8 @@ fn roundTrip(_: void, case: *Case) !void {
         const n = @min(band, h - y);
         try e.writeRows(src.pixels[(try src.stride.mul(y)).raw()..][0..(try src.stride.mul(n)).raw()], src.stride);
     }
-    var len = try e.finish();
-    len.acknowledge("the bytes written are read back from the writer");
+    const written = try e.finish();
+    try testing.expectEqual(@as(u64, rows.written().len), written.raw());
     var streamed = try decodeAll(rows.written(), format);
     defer streamed.deinit();
     try expectSamePixels(src.view(), streamed.view());

@@ -285,9 +285,7 @@ test "the row-by-row encoder writes a PNG that decodes to the rows given, in ban
             const n = @min(band, 70 - y);
             try e.writeRows(image.pixels[y * image.stride.raw() ..][0 .. n * image.stride.raw()], image.stride);
         }
-        var len = try e.finish();
-        var written: aegis.units.Bytes(u64) = undefined;
-        len.take(&written);
+        const written: aegis.units.Bytes(u64) = try e.finish();
         try testing.expectEqual(@as(u64, file.written().len), written.raw());
         const back = try decoded(gpa, file.written(), format, .{});
         try testing.expectEqualSlices(u8, image.pixels, back.pixels);

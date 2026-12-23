@@ -5,6 +5,11 @@ All notable changes to aperture are documented here. The format follows
 
 ## [Unreleased]
 
+### Breaking
+
+- `png.Encoder.finish` returns the PNG's length as `aegis.units.Bytes(u64)`, where it returned an `aegis.own.MustUse` of
+  it: write `const length = try encoder.finish();` for the `take`, and `_ = try encoder.finish();` for the `acknowledge`.
+
 ## [0.1.2] - 2026-12-20
 
 ### Changed

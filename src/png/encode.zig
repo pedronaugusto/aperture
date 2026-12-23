@@ -362,9 +362,9 @@ pub const Encoder = struct {
         e.staged_len = 0;
     }
 
-    /// End the stream, write the last IDAT and IEND: the PNG's length,
-    /// to take or acknowledge.
-    pub fn finish(e: *Encoder) FinishError!aegis.own.MustUse(aegis.units.Bytes(u64), "the PNG's length as written: take it, or acknowledge why it is not needed") {
+    /// End the stream, write the last IDAT and IEND: the PNG's length as
+    /// written.
+    pub fn finish(e: *Encoder) FinishError!aegis.units.Bytes(u64) {
         if (e.rows_left != 0) return error.RowsMissing;
         while (true) {
             const drain = e.deflate.finish(e.staged[e.staged_len..]);
@@ -374,7 +374,7 @@ pub const Encoder = struct {
         }
         try e.flushStaged();
         try e.chunk("IEND", "");
-        return .init(.fromRaw(e.written));
+        return .fromRaw(e.written);
     }
 
     pub fn deinit(e: *Encoder) void {
