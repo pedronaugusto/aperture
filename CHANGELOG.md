@@ -10,6 +10,11 @@ All notable changes to aperture are documented here. The format follows
 - `png.Encoder.finish` returns the PNG's length as `aegis.units.Bytes(u64)`, where it returned an `aegis.own.MustUse` of
   it: write `const length = try encoder.finish();` for the `take`, and `_ = try encoder.finish();` for the `acknowledge`.
 
+### Fixed
+
+- JPEG: what `jpeg.Decoder.info` gives (the ICC profile, orientation, colour model) is settled by the segments before the
+  first scan, as libjpeg settles it. Application segments after a scan are skipped, so the profile slice holds until `deinit`.
+
 ## [0.1.2] - 2026-12-20
 
 ### Changed

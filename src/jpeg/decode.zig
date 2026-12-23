@@ -416,7 +416,9 @@ pub const Decoder = struct {
         return .{ .data = try d.render(io), .components = nc };
     }
 
-    /// Segments after a scan, up to the next scan's header or EOI.
+    /// Segments after a scan, up to the next scan's header or EOI. What
+    /// the application segments say (`info`) is the header's, settled at
+    /// the first scan as libjpeg settles it: one here is skipped.
     fn untilScan(d: *Decoder) ReadError!void {
         while (true) {
             const at = d.src.offset;
@@ -427,6 +429,7 @@ pub const Decoder = struct {
                     return;
                 },
                 markers.eoi => return,
+                0xE0...0xEF => try d.skipSegment(),
                 0xC0...0xC3, 0xC5...0xC7, 0xC9...0xCB, 0xCD...0xCF, markers.soi => return d.src.fail(error.Invalid, .jpeg_marker, at),
                 else => d.segment(m, at) catch |err| return err,
             }

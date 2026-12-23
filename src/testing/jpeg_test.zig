@@ -130,6 +130,47 @@ test "Info names the stored colour model, and decode gives RGB from any of them"
     }
 }
 
+/// An 8 by 8 JPEG of three components, one table for all: `head` after
+/// SOI, a sequential frame, `scans` scans of the first component's one
+/// block, then `tail` before EOI.
+fn tiny(gpa: std.mem.Allocator, head: []const u8, scans: usize, tail: []const u8) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(gpa);
+    try out.appendSlice(gpa, "\xFF\xD8");
+    try out.appendSlice(gpa, head);
+    try out.appendSlice(gpa, "\xFF\xDB\x00\x43\x00");
+    try out.appendNTimes(gpa, 1, 64);
+    try out.appendSlice(gpa, "\xFF\xC0\x00\x11\x08\x00\x08\x00\x08\x03\x01\x11\x00\x02\x11\x00\x03\x11\x00");
+    // A DC difference of 0 (00) and the end of the block (1010) in K.3's
+    // tables, padded with ones.
+    for (0..scans) |_| try out.appendSlice(gpa, "\xFF\xDA\x00\x08\x01\x01\x00\x00\x3F\x00\x2B");
+    try out.appendSlice(gpa, tail);
+    try out.appendSlice(gpa, "\xFF\xD9");
+    return out.toOwnedSlice(gpa);
+}
+
+/// An APP2 segment holding chunk `seq` of `total` of an ICC profile.
+fn iccSegment(comptime seq: u8, comptime total: u8, comptime data: []const u8) []const u8 {
+    const len = [2]u8{ 0, @intCast(16 + data.len) };
+    return "\xFF\xE2" ++ len ++ "ICC_PROFILE\x00" ++ [2]u8{ seq, total } ++ data;
+}
+
+test "what info gives is the header's: application segments after a scan change none of it" {
+    const adobe_rgb = "\xFF\xEE\x00\x0EAdobe\x00\x64\x00\x00\x00\x00\x00";
+    const file = try tiny(testing.allocator, comptime iccSegment(1, 1, "the header's profile"), 1, comptime iccSegment(1, 1, "one after the scan") ++ adobe_rgb);
+    defer testing.allocator.free(file);
+    var r: std.Io.Reader = .fixed(file);
+    var d = try aperture.jpeg.Decoder.init(testing.allocator, &r, .{});
+    defer d.deinit();
+    const before = d.info();
+    _ = try d.samples(testing.io);
+    // The slice handed out before the scan is still the profile's.
+    try testing.expectEqualStrings("the header's profile", before.icc.?);
+    const after = d.info();
+    try testing.expectEqualStrings("the header's profile", after.icc.?);
+    try testing.expectEqual(aperture.Info.ColourModel.Kind.ycbcr, after.colour_model.?.kind);
+}
+
 /// Any bytes after SOI, and the corpus's files cut and flipped: decoded or
 /// refused with a named error, never a crash, never past the memory limit.
 fn anyBytes(all: []const [2][]const u8, case: *shakedown.Case) !void {
