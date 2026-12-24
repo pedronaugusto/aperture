@@ -33,9 +33,11 @@ pub const ColourModel = struct {
 format: Format,
 width: Image.Dimension,
 height: Image.Dimension,
-/// The pixel format that holds every sample the file stores without loss.
+/// The pixel format that holds every sample the file stores without loss, or
+/// for a CMYK or YCCK JPEG, the RGB it decodes to.
 native: pixel.PixelFormat,
-/// Frames, for a format that animates; null for a still image.
+/// An animation's frames, where the header counts them; null for a still
+/// image, and for a GIF, whose frames are counted only by reading them.
 frames: ?u32 = null,
 /// Times an animation plays (0 forever), where the file says.
 loops: ?u32 = null,

@@ -1,15 +1,14 @@
 # aperture
 
 aperture: image codecs for Zig: PNG (with APNG), JPEG, GIF and WebP decoding, PNG and JPEG
-encoding, pixel conversion, scaling and palette quantization. Every decoder streams by rows
-from a std.Io.Reader, reads the header before any pixel, and holds every allocation and every
+encoding, pixel conversion, scaling and palette quantization. Every decoder reads from a
+std.Io.Reader, the header before any pixel, and holds every allocation and every
 unit of work to limits charged before they are spent, so an untrusted image can't buy unbounded
 memory or time. Built on warp (zlib and LZW) and aegis.
 
-Status: in development, before 0.1.0. PNG is built both ways (every colour type and bit
-depth, Adam7, palette and tRNS, 16-bit samples, the ICC profile handed on) with pixel
-conversion, APNG frames, row-by-row decoding and encoding, scaling and quantization, and PngSuite decodes
-to Wuffs's pixels bit for bit. GIF decodes every frame composited, with its disposal,
+PNG goes both ways (every colour type and bit depth, Adam7 read, palette and tRNS, 16-bit samples,
+the ICC profile handed on), whole or row by row, with APNG's frames read, and PngSuite decodes to
+Wuffs's pixels bit for bit. GIF decodes every frame composited, with its disposal,
 transparency, delay and loop count, frame for frame as Wuffs composites Wuffs's test GIFs.
 JPEG decodes baseline, extended and progressive files (gray, YCbCr, RGB, CMYK, YCCK, restart
 intervals) to libjpeg-turbo's samples bit for bit. WebP decodes lossless and lossy images (with
@@ -58,11 +57,12 @@ if (!std.mem.eql(u8, image.pixels, &pixels)) return error.RoundTrip;
 ## Design
 
 A decoder reads the header first (`Decoder.init`, then `info`): the dimensions, the native
-pixel format (the one that holds every sample without loss) and the ICC profile, before any
-pixel. `Limits` bounds the pixels of a frame, the work across frames, every allocation
-together, and the metadata a file may inflate to; each is charged before it is spent, so an
-image that asks for more is `TooLarge` before anything is allocated. Every refusal names its
-reason and offset in `Diagnostic`.
+pixel format (the one that holds every sample without loss, but for a CMYK JPEG's, read as RGB)
+and the ICC profile, before any pixel. PNG also gives its rows as they are asked for, holding a
+window and a few rows; a WebP's file is read whole first. `Limits` bounds the pixels of a frame,
+the work across frames, the frames, a JPEG's scans, every allocation together, and the metadata
+read; each is charged before it is spent, so an image that asks for more is `TooLarge` before its
+pixels are allocated. A file refused has its reason and offset in `Diagnostic`.
 
 Pixel formats lay channels out in the order named, 8-bit samples a byte each and 16-bit
 samples little-endian. Conversion widens 8-bit samples exactly (×257), narrows 16-bit ones to

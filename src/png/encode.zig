@@ -1,8 +1,8 @@
-//! PNG encoding, a whole image at a time: the smallest colour type the
-//! pixels allow without loss (with `reduce`), each row's filter chosen by
-//! the least sum of absolute differences (libpng's heuristic), and the rows
-//! compressed by warp as one zlib stream across IDAT chunks of at most
-//! 1 MiB.
+//! PNG encoding, a whole image at a time or row by row: each row's filter
+//! chosen by the least sum of absolute differences (libpng's heuristic), and
+//! the rows compressed by warp as one zlib stream across IDAT chunks of at
+//! most 1 MiB (row by row, 64 KiB). A whole image takes the smallest colour
+//! type its pixels allow without loss (with `reduce`), rows their format's.
 
 const std = @import("std");
 const Io = std.Io;

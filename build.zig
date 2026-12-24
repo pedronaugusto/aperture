@@ -57,7 +57,7 @@ pub fn dev(b: *std.Build, tools: type) void {
     test_step.dependOn(examples);
     check.dependOn(&example.step);
     b.getInstallStep().dependOn(&tests.step);
-    // The release tier runs the decoders' properties under Zig's fuzzer.
+    // The nightly tier runs the decoders' properties under Zig's fuzzer.
     tools.preflight.addCi(b, p, .{
         .tests = test_step,
         .hardened = .{ .fuzz_step = "test", .tsan_step = "test" },

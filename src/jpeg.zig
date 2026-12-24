@@ -2,7 +2,8 @@
 //! JPEG, gray, YCbCr, RGB, CMYK and YCCK, with restart intervals, decoded
 //! to libjpeg-turbo's samples bit for bit (its islow IDCT, block smoothing
 //! of progressive files whose later scans are missing, fancy upsampling
-//! and colour conversion).
+//! and colour conversion). JPEG encoding: gray, 4:4:4 and 4:2:0, baseline
+//! or progressive, to libjpeg-turbo's files byte for byte.
 
 const decode_ = @import("jpeg/decode.zig");
 
@@ -17,8 +18,8 @@ pub const Samples = decode_.Samples;
 
 const encode_ = @import("jpeg/encode.zig");
 
-/// Write an image as a baseline JPEG, byte for byte as libjpeg-turbo
-/// compresses it.
+/// Write an image as a JPEG, baseline or progressive, byte for byte as
+/// libjpeg-turbo compresses it.
 pub const encode = encode_.encode;
 pub const EncodeOptions = encode_.Options;
 pub const EncodeError = encode_.Error;

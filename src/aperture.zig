@@ -1,4 +1,4 @@
-//! aperture: image codecs. Decoders stream from a `std.Io.Reader`, read the
+//! aperture: image codecs. Decoders read from a `std.Io.Reader`, the
 //! header before any pixel, and charge every allocation and every unit of
 //! work to `Limits` before spending it. PNG both ways, JPEG both ways,
 //! GIF and WebP decoding; each a namespace lazy analysis drops when
@@ -26,7 +26,7 @@ pub const Frames = @import("Frames.zig");
 pub const png = @import("png.zig");
 /// GIF, decoded.
 pub const gif = @import("gif.zig");
-/// JPEG, decoded.
+/// JPEG, both ways.
 pub const jpeg = @import("jpeg.zig");
 /// WebP, decoded.
 pub const webp = @import("webp.zig");

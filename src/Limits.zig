@@ -1,5 +1,5 @@
 //! What one decode may spend, each charged before it is spent: a header
-//! that asks for more is `TooLarge` before anything is allocated, and a
+//! that asks for more is `TooLarge` before its pixels are allocated, and a
 //! frame, scan or metadata block past them is `TooLarge` when it is read.
 
 const aegis = @import("aegis");
@@ -23,5 +23,7 @@ frames: aegis.units.Count(Frame, u32) = .fromRaw(1 << 16),
 /// JPEG scans; encoders write about ten for a progressive file, at most one
 /// a component for a sequential one.
 scans: aegis.units.Count(Scan, u16) = .fromRaw(64),
-/// Ancillary chunks after decompression (`iCCP`, `zTXt`, `iTXt`), all together.
+/// The ICC profile and EXIF read: a PNG's profile inflated, and each of its
+/// eXIf chunks; a JPEG's APP1 and APP2 segments, all together. A WebP's are
+/// its file's, held to `memory`.
 metadata: aegis.units.Bytes(u32) = .literal("16MiB"),
