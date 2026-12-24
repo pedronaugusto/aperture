@@ -60,9 +60,9 @@ pub const Codes = struct {
 
 /// libjpeg's jpeg_gen_optimal_table: the table of `freq` (each symbol's
 /// count; 256 is set to 1, a code no symbol takes, so no code is all ones).
-/// Null where libjpeg refuses (a code past 32 bits) or its merging stops
-/// short (counts summing past the 10^9 it takes them to be below), which
-/// no image a JPEG can hold reaches.
+/// Null where libjpeg refuses (a code past 32 bits), and where its merging
+/// stops short: it merges no count past 10^9, so symbols that sum past it,
+/// as a gigapixel image's can, may be left in several trees, no one code.
 pub fn optimal(freq_in: *const [257]i64) ?Spec {
     var freq = freq_in.*;
     freq[256] = 1;
@@ -78,6 +78,8 @@ pub fn optimal(freq_in: *const [257]i64) ?Spec {
             n += 1;
         }
     }
+    // One tree of `n` counts is `n - 1` merges.
+    var merges: usize = 0;
     while (true) {
         // The least count, and the next: the later of equal ones.
         var c1: i32 = -1;
@@ -98,6 +100,7 @@ pub fn optimal(freq_in: *const [257]i64) ?Spec {
             }
         }
         if (c2 < 0) break;
+        merges += 1;
         var a: usize = @intCast(c1);
         var b: usize = @intCast(c2);
         freq[a] += freq[b];
@@ -114,6 +117,7 @@ pub fn optimal(freq_in: *const [257]i64) ?Spec {
             codesize[b] += 1;
         }
     }
+    if (merges != n - 1) return null;
     for (codesize[0..n]) |size| {
         if (size == 0 or size > 32) return null;
         bits[size] += 1;
@@ -244,6 +248,16 @@ test "jpeg encoder: optimal: the commoner symbol gets the shorter code, no code 
     try std.testing.expectEqual(@as(usize, 3), s.count());
     try std.testing.expectEqualSlices(u8, &.{ 1, 1, 1 }, s.bits[0..3]);
     try std.testing.expectEqualSlices(u8, &.{ 0, 1, 2 }, s.values[0..3]);
+}
+
+test "jpeg encoder: optimal: counts its merging leaves in several trees are refused, and one tree past 10^9 is a table" {
+    var freq: [257]i64 = @splat(0);
+    freq[0..6].* = .{ 300_000_000, 300_000_000, 350_000_000, 350_000_000, 400_000_000, 400_000_000 };
+    try std.testing.expectEqual(@as(?Spec, null), optimal(&freq));
+    // The last merge's sum is past it, and is merged no more.
+    freq = @splat(0);
+    freq[0..3].* = .{ 900_000_000, 500_000_000, 400_000_000 };
+    try std.testing.expectEqualSlices(u8, &.{ 1, 1, 1 }, optimal(&freq).?.bits[0..3]);
 }
 
 test "jpeg encoder: bits: 0xFF stuffed, the last byte filled with ones" {

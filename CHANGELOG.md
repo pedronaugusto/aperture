@@ -26,6 +26,8 @@ All notable changes to aperture are documented here. The format follows
 - JPEG: `jpeg.Decoder.samples` and `decode` called again after an error, a cancel included, give that error again.
 - JPEG: `jpeg.encode` refuses a side past 65500 pixels as `TooLarge`, as libjpeg does: a side it writes is one
   `jpeg.Decoder` reads.
+- JPEG: `jpeg.optimalTable` gives null, and `jpeg.encode` `TooLarge`, for every image of so many symbols that libjpeg's
+  merging stops short of one table; some were given a table no decoder takes.
 - WebP: an animation whose RIFF chunk ends inside its VP8X chunk is refused as `Invalid`.
 - WebP: `Info.orientation` of a still image is read from the file's first EXIF chunk wherever it stands, after the image
   too, where the container's order puts it.
