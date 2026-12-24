@@ -34,7 +34,7 @@ All notable changes to aperture are documented here. The format follows
 - WebP: `webp.Decoder.decode` gives the image (an animation's first frame) on every call, after `nextFrame` has read the
   last frame and after an error too, an animation's with the whole of `Limits.work`. `nextFrame` after an error, a cancel
   included, gives that error again. What a still image is decoded through is given back to `Limits.memory`.
-- The image `decode` gives (of `webp.Decoder`, `gif.Decoder` and `jpeg.Decoder`) is held to `Limits.memory` while it is
+- The image `decode` gives (of every format's `Decoder`) is held to `Limits.memory` while it is
   made and given back once it is the caller's, so a decoder's later calls have the memory its first had. Each was charged
   for the decoder's life, and enough calls ended in `TooLarge`.
 - GIF: a frame larger than the canvas is held to `Limits.pixels` and charged to `Limits.work` by its own pixels, all of
@@ -46,6 +46,8 @@ All notable changes to aperture are documented here. The format follows
 - PNG: `png.Decoder.readRows` canceled between bands of rows returns the rows before the cancel, re-armed for the next
   call, and the call after goes on from there. After an error in the pixel data, a cancel in it included, `decode`,
   `readRows` and `nextFrame` give that error again. Pixels are read once: `decode` after them is `Truncated`.
+- PNG: `png.Decoder.readRows` gives each call's rows in the format that call names, of an interlaced image too, whose rows
+  were copied in the first call's format whatever a later one named.
 - PNG: an APNG whose input ends between chunks before the frames acTL declares, without IEND, is `Truncated`.
 - PNG: a tRNS colour key is read by its samples' low bits, as many as the image's bit depth, as PNG has it: a key with
   higher bits set makes its colour transparent.

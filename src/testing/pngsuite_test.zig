@@ -107,3 +107,39 @@ test "PngSuite: every file Wuffs decodes is decoded to its pixels, every one it 
     try testing.expectEqual(@as(usize, 160), decoded);
     try testing.expectEqual(@as(usize, 14), refused);
 }
+
+test "PngSuite: a readRows gives its rows in the format it names, whatever the call before it named" {
+    const header_end = std.mem.find(u8, suite, "\n\n").?;
+    var body = suite[header_end + 2 ..];
+    var interlaced: usize = 0;
+    while (body.len > 0) {
+        var fields: [3][]const u8 = undefined;
+        for (&fields) |*f| {
+            const n = std.mem.readInt(u32, body[0..4], .little);
+            f.* = body[4..][0..n];
+            body = body[4 + n ..];
+        }
+        if (!std.mem.startsWith(u8, fields[2], "ok ")) continue;
+        const formats = [_]aperture.PixelFormat{ .gray8, .rgba16, .rgb8 };
+        var whole: [formats.len]aperture.Image = undefined;
+        var made: usize = 0;
+        defer for (whole[0..made]) |*image| image.deinit();
+        for (formats, &whole) |format, *image| {
+            var r: std.Io.Reader = .fixed(fields[1]);
+            image.* = try aperture.decode(testing.allocator, testing.io, &r, format, .{});
+            made += 1;
+        }
+        var r: std.Io.Reader = .fixed(fields[1]);
+        var d: aperture.png.Decoder = try .init(testing.allocator, &r, .{});
+        defer d.deinit();
+        interlaced += @intFromBool(d.header.interlaced);
+        for (0..whole[0].height.raw()) |y| {
+            const want = whole[y % formats.len].view();
+            const row = try testing.allocator.alloc(u8, want.row(y).len);
+            defer testing.allocator.free(row);
+            try testing.expectEqual(@as(u32, 1), try d.readRows(testing.io, row, want.stride, want.format));
+            try testing.expectEqualSlices(u8, want.row(y), row);
+        }
+    }
+    try testing.expect(interlaced > 0);
+}

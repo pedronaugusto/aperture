@@ -400,7 +400,8 @@ pub const Decoder = struct {
     /// `io` is checked for a cancel once per band of rows. The pixel data is
     /// read from the input once: after an error in it (a cancel too), a later
     /// call gives that error, and after its pixels were given, `Truncated`,
-    /// the input holding no more of them.
+    /// the input holding no more of them. The image is held to
+    /// `Limits.memory` while it is made, and is the caller's after.
     pub fn decode(d: *Decoder, io: Io, want: pixel.PixelFormat) ReadError!Image {
         if (want == .indexed8 and d.header.colour != .palette) return error.Unsupported;
         try d.unread();
@@ -408,7 +409,8 @@ pub const Decoder = struct {
         const h = d.header.height.raw();
         const stride = want.rowBytes(w);
         const size = stride.mul(h) catch return d.chunk.fail(error.TooLarge, .limit, 8);
-        try d.charge(size.raw());
+        var held = d.budget.reserve(size.raw()) catch return d.chunk.fail(error.TooLarge, .limit, d.chunk.chunkStart());
+        defer held.release();
         const pixels = try d.gpa.alloc(u8, size.raw());
         errdefer d.gpa.free(pixels);
         var palette: ?[]const [4]u8 = null;
@@ -426,8 +428,9 @@ pub const Decoder = struct {
     /// least a row of `want`); how many. An image without interlacing is
     /// inflated row by row as the rows are asked for: the decoder holds its
     /// 32 KiB window, a row and the row before it. An interlaced image is
-    /// decoded whole at the first call (Adam7's last pass fills every row)
-    /// and handed out after. A cancel between bands of rows gives the rows
+    /// decoded whole at the first call (Adam7's last pass fills every row),
+    /// in the native format, and handed out after. Each call names the
+    /// format of its own rows. A cancel between bands of rows gives the rows
     /// before it, and is the next call's `Canceled`, which takes no row: the
     /// call after goes on from there. After an error in the pixel data (a
     /// cancel in an interlaced image's decode too), every later call gives
@@ -440,7 +443,7 @@ pub const Decoder = struct {
         // The rows start once; after the last, every call gives none.
         if (!d.rows_begun) {
             try d.unread();
-            if (d.header.interlaced) d.image = try d.decode(io, want) else d.rows = try d.startRows();
+            if (d.header.interlaced) d.image = try d.keptImage(io) else d.rows = try d.startRows();
             d.rows_left = d.header.height.raw();
             d.rows_begun = true;
         }
@@ -459,12 +462,21 @@ pub const Decoder = struct {
             };
             const at = stride.mul(given) catch aegis.assert.never("a row given starts within out, which holds it");
             const dst = out[at.raw()..][0..row_bytes.raw()];
-            if (d.image) |*image| @memcpy(dst, image.view().row(d.next_row)) else d.nextRow(want, dst) catch |err| return d.stop(err);
+            if (d.image) |*image| d.convertRow(want, image.view().row(d.next_row), dst) else d.nextRow(want, dst) catch |err| return d.stop(err);
             d.next_row += 1;
             d.rows_left -= 1;
         }
         if (d.rows_left == 0 and d.rows != null) d.endRows() catch |err| return d.stop(err);
         return given;
+    }
+
+    /// The whole image in the native format, which every format a call asks
+    /// for is made from, kept and charged for the decoder's life.
+    fn keptImage(d: *Decoder, io: Io) ReadError!Image {
+        var image = try d.decode(io, d.native());
+        errdefer image.deinit();
+        try d.charge(image.pixels.len);
+        return image;
     }
 
     /// Keep `err`, which left the input in the middle of what it stopped in:
@@ -519,11 +531,16 @@ pub const Decoder = struct {
         const ft = std.enums.fromInt(filter.Type, s.current[0]) orelse return d.chunk.fail(error.Invalid, .png_filter, at);
         filter.unfilter(ft, s.current[1..], s.prior[1..], d.header.bpp());
         d.expand(s.current[1..], d.header.width.raw(), s.scratch);
-        const native_format = d.native();
-        if (want == native_format) @memcpy(dst, s.scratch) else for (0..d.header.width.raw()) |x| {
-            pixel.put(want, dst, x, pixel.get(native_format, s.scratch, x, d.palette));
-        }
+        d.convertRow(want, s.scratch, dst);
         std.mem.swap([]u8, &s.prior, &s.current);
+    }
+
+    /// `row`, the image's width of `native()` pixels, into `dst` in `want`.
+    fn convertRow(d: *const Decoder, want: pixel.PixelFormat, row: []const u8, dst: []u8) void {
+        const native_format = d.native();
+        if (want == native_format) @memcpy(dst, row) else for (0..d.header.width.raw()) |x| {
+            pixel.put(want, dst, x, pixel.get(native_format, row, x, d.palette));
+        }
     }
 
     /// After the last row: the stream ends there, its Adler-32 checked;
