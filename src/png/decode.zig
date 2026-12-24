@@ -247,9 +247,11 @@ pub const Decoder = struct {
         try d.sequence(std.mem.readInt(u32, b[0..4], .big));
         const dispose = std.enums.fromInt(Frames.Dispose, b[24]) orelse return d.chunk.fail(error.Invalid, .png_frame, d.chunk.chunkStart());
         const blend = std.enums.fromInt(Frames.Blend, b[25]) orelse return d.chunk.fail(error.Invalid, .png_frame, d.chunk.chunkStart());
+        // A denominator of 0 is hundredths, as APNG has it.
+        const den = std.mem.readInt(u16, b[22..24], .big);
         return .{
             .rect = .{ .width = std.mem.readInt(u32, b[4..8], .big), .height = std.mem.readInt(u32, b[8..12], .big), .x = std.mem.readInt(u32, b[12..16], .big), .y = std.mem.readInt(u32, b[16..20], .big) },
-            .delay = .{ .num = std.mem.readInt(u16, b[20..22], .big), .den = std.mem.readInt(u16, b[22..24], .big) },
+            .delay = .{ .num = std.mem.readInt(u16, b[20..22], .big), .den = if (den == 0) 100 else den },
             .dispose = dispose,
             .blend = blend,
         };
@@ -758,7 +760,7 @@ pub const Decoder = struct {
             try d.unread();
             try d.decodeInto(io, out);
             d.ended = true;
-            return .{ .rect = whole, .delay = .{ .num = 0, .den = 0 }, .dispose = .none, .blend = .source };
+            return .{ .rect = whole, .delay = .{ .num = 0, .den = 100 }, .dispose = .none, .blend = .source };
         };
         if (d.frames == null) {
             try d.charge(Frames.memory(d.header.width, d.header.height).raw());

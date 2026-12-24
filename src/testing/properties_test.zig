@@ -419,7 +419,7 @@ fn animation(_: void, case: *Case) !void {
         s.bytes(px);
         // Alphas clear, opaque and between.
         for (0..px.len / 4) |p| px[p * 4 + 3] = gen.oneOf(s, u8, &.{ 0, 255, 255, px[p * 4 + 3] });
-        f.* = .{ .rect = .{ .x = x, .y = y, .width = fw, .height = fh }, .dispose = gen.enumValue(s, aperture.Frames.Dispose), .blend = gen.enumValue(s, aperture.Frames.Blend), .delay = .{ gen.int(s, u16), gen.intRange(s, u16, 1, 1000) }, .px = px };
+        f.* = .{ .rect = .{ .x = x, .y = y, .width = fw, .height = fh }, .dispose = gen.enumValue(s, aperture.Frames.Dispose), .blend = gen.enumValue(s, aperture.Frames.Blend), .delay = .{ gen.int(s, u16), gen.intRange(s, u16, 0, 1000) }, .px = px };
     }
 
     const file = try apngOf(case, frames, w, h, default_is_frame);
@@ -471,6 +471,8 @@ fn animation(_: void, case: *Case) !void {
         try testing.expectEqual(f.dispose, got.dispose);
         try testing.expectEqual(f.blend, got.blend);
         try testing.expectEqual(f.delay[0], got.delay.num);
+        // A denominator of 0 stands for 100.
+        try testing.expectEqual(if (f.delay[1] == 0) @as(u16, 100) else f.delay[1], got.delay.den);
         for (model, 0..) |m, at| {
             const y = at / w;
             const x = at % w;

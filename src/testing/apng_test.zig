@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const testing = std.testing;
+const warp = @import("warp");
 const aperture = @import("../aperture.zig");
 
 const red_blue = @embedFile("animated-red-blue.apng");
@@ -126,6 +127,22 @@ test "APNG: input that ends between chunks with frames owed is Truncated, not th
     try testing.expectEqual(@as(u64, cut), diag.offset.raw());
 }
 
+test "APNG: a delay's denominator of 0 is given as the 100 it stands for" {
+    const file = try testing.allocator.dupe(u8, red_blue);
+    defer testing.allocator.free(file);
+    // The first fcTL chunk's delay made 7/0, its CRC its own.
+    const kind = std.mem.find(u8, file, "fcTL").?;
+    file[kind + 4 + 20 ..][0..4].* = .{ 0, 7, 0, 0 };
+    std.mem.writeInt(u32, file[kind + 4 + 26 ..][0..4], warp.crc32(0, file[kind..][0 .. 4 + 26]), .big);
+    var r: std.Io.Reader = .fixed(file);
+    var d: aperture.png.Decoder = try .init(testing.allocator, &r, .{});
+    defer d.deinit();
+    var canvas = try frameImage(testing.allocator, &d, .rgba8);
+    defer canvas.deinit();
+    const frame = (try d.nextFrame(testing.io, canvas.mutable())).?;
+    try testing.expectEqual(aperture.Frames.Delay{ .num = 7, .den = 100 }, frame.delay);
+}
+
 test "a still PNG is one frame" {
     var px = [_]u8{ 1, 2, 3, 4, 5, 6 };
     const view: aperture.View = .{ .width = .literal(2), .height = .literal(1), .format = .rgb8, .stride = .fromRaw(6), .pixels = &px };
@@ -137,7 +154,8 @@ test "a still PNG is one frame" {
     defer d.deinit();
     var canvas = try frameImage(testing.allocator, &d, .rgb8);
     defer canvas.deinit();
-    _ = (try d.nextFrame(testing.io, canvas.mutable())).?;
+    const frame = (try d.nextFrame(testing.io, canvas.mutable())).?;
+    try testing.expectEqual(aperture.Frames.Delay{ .num = 0, .den = 100 }, frame.delay);
     try testing.expectEqualSlices(u8, &px, canvas.pixels);
     try testing.expectEqual(@as(?aperture.png.FrameInfo, null), try d.nextFrame(testing.io, canvas.mutable()));
 }

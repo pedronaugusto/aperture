@@ -49,6 +49,8 @@ All notable changes to aperture are documented here. The format follows
 - PNG: `png.Decoder.readRows` gives each call's rows in the format that call names, of an interlaced image too, whose rows
   were copied in the first call's format whatever a later one named.
 - PNG: an APNG whose input ends between chunks before the frames acTL declares, without IEND, is `Truncated`.
+- PNG: a frame's delay (`Frames.Delay`) never has a denominator of 0: an APNG's of 0 is given as the 100 it stands for,
+  and a still image's as 0/100.
 - PNG: a tRNS colour key is read by its samples' low bits, as many as the image's bit depth, as PNG has it: a key with
   higher bits set makes its colour transparent.
 - PNG: `png.encode` with `reduce` writes an `indexed8` image at a bit depth that holds every index its pixels have, those

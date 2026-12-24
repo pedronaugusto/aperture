@@ -38,8 +38,9 @@ pub const Blend = enum(u8) {
 /// GIF's may be, where its frame lies past the canvas or has no pixels.
 pub const Rect = struct { x: u32, y: u32, width: u32, height: u32 };
 
-/// A frame's delay: `num / den` seconds (APNG's `den` of 0 read as 100; a
-/// GIF's in hundredths; a WebP's in thousandths, up to 2^24 - 1 of them).
+/// A frame's delay: `num / den` seconds, `den` never 0 (an APNG's of 0 is
+/// given as the 100 it stands for; a GIF's is in hundredths; a WebP's in
+/// thousandths, up to 2^24 - 1 of them). A still image's is 0.
 pub const Delay = struct { num: u32, den: u16 };
 
 /// An animation frame: where it lies on the canvas, how long it shows, how
