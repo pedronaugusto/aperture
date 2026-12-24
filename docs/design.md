@@ -42,8 +42,8 @@ native format; both are charged to the budget before they are allocated.
 **Whole or by rows.** The one-shot decode knows the whole image's size from the header, so PNG's
 inflate writes straight into a buffer of exactly the filtered rows' bytes, the buffer its own
 history (warp's `Inflate.Contiguous`, no window), a MiB at a time with a cancel point between, at
-every size.
-Output past the buffer is refused: a stream that would expand past it is `Invalid`, never memory. The rows are then unfiltered in place and converted. `readRows` is the low-memory path: warp's
+every size. Output past the buffer is refused: a stream that would expand past it is `Invalid`, never
+memory. The rows are then unfiltered in place and converted. `readRows` is the low-memory path: warp's
 streaming inflate across the chunks, one row and the previous one in memory.
 
 **One frame model.** A still image is one frame; GIF, APNG and animated WebP give frames already
