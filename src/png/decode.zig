@@ -316,7 +316,7 @@ pub const Decoder = struct {
     }
 
     /// iCCP: a name, a null, compression method 0, a zlib stream of the
-    /// profile, inflated within `Limits.metadata`.
+    /// profile, inflated once, a piece at a time, within `Limits.metadata`.
     fn readProfile(d: *Decoder, c: chunks.Header) InitError!void {
         if (d.icc != null) return d.chunk.fail(error.Invalid, .png_chunk_order, d.chunk.chunkStart());
         const budget = d.options.limits.metadata;
@@ -328,33 +328,35 @@ pub const Decoder = struct {
         try d.chunk.end();
         const name_end = std.mem.findScalar(u8, raw[0..@min(raw.len, 80)], 0) orelse return d.chunk.fail(error.Invalid, .png_chunk_length, d.chunk.chunkStart());
         if (name_end == 0 or name_end + 2 > raw.len or raw[name_end + 1] != 0) return d.chunk.fail(error.Invalid, .png_chunk_length, d.chunk.chunkStart());
-        // Room for four times the compressed profile, doubled while the
-        // stream needs more, up to the metadata limit.
+        const options: warp.Inflate.Options = .{ .accept = .zlib };
+        var held = d.budget.reserve(options.windowLen()) catch return d.chunk.fail(error.TooLarge, .limit, d.chunk.chunkStart());
+        defer held.release();
+        const window = try d.gpa.alloc(u8, options.windowLen());
+        defer d.gpa.free(window);
+        var inflate = warp.Inflate.init(window, options) catch aegis.assert.never("a window of the options' length, which are valid");
         const most = budget.convert(usize);
-        const first: aegis.units.Bytes(usize) = .fromRaw(@max(4096, 4 * raw.len));
-        var room = if (first.compare(most) == .lt) first else most;
+        var profile: std.ArrayList(u8) = .empty;
+        errdefer profile.deinit(d.gpa);
+        var in: []const u8 = raw[name_end + 2 ..];
         while (true) {
-            try d.charge(room.raw());
-            const out = try d.gpa.alloc(u8, room.raw());
-            var z: warp.Decompressor = .init;
-            const r = z.inflate(raw[name_end + 2 ..], out, .{ .accept = .zlib }) catch |err| {
-                d.gpa.free(out);
-                switch (err) {
-                    error.OutputTooSmall => if (room.compare(most) == .lt) {
-                        const doubled = room.mul(2) catch most;
-                        room = if (doubled.compare(most) == .lt) doubled else most;
-                        continue;
-                    } else return d.chunk.fail(error.TooLarge, .limit, d.chunk.chunkStart()),
-                    error.ChecksumMismatch => return d.chunk.fail(error.Corrupt, .pixel_data, d.chunk.chunkStart()),
-                    else => return d.chunk.fail(error.Invalid, .pixel_data, d.chunk.chunkStart()),
-                }
-            };
-            d.icc = d.gpa.realloc(out, r.out_len) catch |err| {
-                d.gpa.free(out);
-                return err;
-            };
-            return;
+            // Room for four times the compressed profile, doubled as it fills,
+            // to a byte past the metadata limit, which a longer one takes.
+            if (profile.items.len == profile.capacity) {
+                const room = @min(@max(4096, 4 *| raw.len, 2 *| profile.capacity), most.raw() +| 1);
+                try d.charge(room);
+                try profile.ensureTotalCapacityPrecise(d.gpa, room);
+            }
+            const step = inflate.decode(in, profile.unusedCapacitySlice()) catch |err| return d.inflateFailed(err, d.chunk.chunkStart());
+            in = in[step.in_len..];
+            profile.items.len += step.out_len;
+            if (aegis.units.Bytes(usize).fromRaw(profile.items.len).compare(most) == .gt) return d.chunk.fail(error.TooLarge, .limit, d.chunk.chunkStart());
+            switch (step.status) {
+                .done => break,
+                .need_input => return d.chunk.fail(error.Invalid, .pixel_data, d.chunk.chunkStart()),
+                .output_full, .block_end, .member_end => {},
+            }
         }
+        d.icc = try profile.toOwnedSlice(d.gpa);
     }
 
     fn freeMeta(d: *Decoder) void {
@@ -593,7 +595,7 @@ pub const Decoder = struct {
         return false;
     }
 
-    fn inflateFailed(d: *Decoder, err: warp.Inflate.DecodeError, at: u64) ReadError {
+    fn inflateFailed(d: *Decoder, err: warp.Inflate.DecodeError, at: u64) error{ Corrupt, Invalid } {
         return switch (err) {
             error.ChecksumMismatch => d.chunk.fail(error.Corrupt, .pixel_data, at),
             error.InvalidStream, error.DictionaryMismatch => d.chunk.fail(error.Invalid, .pixel_data, at),

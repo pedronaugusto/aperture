@@ -218,6 +218,50 @@ test "tRNS's colour key is its samples' low bits, as many as the image's depth" 
     }
 }
 
+test "an ICC profile is inflated whole, to the metadata limit and no further" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    // The zlib stream of a clear column's rows in `fast` mode: Sub's filter
+    // byte and four zeros each, some hundred times what it compresses to.
+    const height = 20_000;
+    const length = 5 * height;
+    const pixels = try gpa.alloc(u8, 4 * height);
+    @memset(pixels, 0);
+    const column: aperture.View = .{ .width = .literal(1), .height = .literal(height), .format = .rgba8, .stride = .fromRaw(4), .pixels = pixels };
+    const file = try encoded(gpa, column, .{ .mode = .fast, .reduce = false });
+    const at = std.mem.find(u8, file, "IDAT").? - 4;
+    const stream = file[at + 8 ..][0..std.mem.readInt(u32, file[at..][0..4], .big)];
+    const profile = try gpa.alloc(u8, length);
+    for (profile, 0..) |*b, i| b.* = @intFromBool(i % 5 == 0);
+    try testing.expect(stream.len * 4 < length / 4);
+
+    const flipped = try gpa.dupe(u8, stream);
+    flipped[flipped.len - 1] ^= 1;
+    const Case = struct { stream: []const u8, limit: u32, refused: ?anyerror };
+    for ([_]Case{
+        .{ .stream = stream, .limit = length, .refused = null },
+        .{ .stream = stream, .limit = length - 1, .refused = error.TooLarge },
+        .{ .stream = flipped, .limit = length, .refused = error.Corrupt },
+        .{ .stream = stream[0 .. stream.len - 1], .limit = length, .refused = error.Invalid },
+    }) |case| {
+        var len: [4]u8 = undefined;
+        std.mem.writeInt(u32, &len, @intCast(3 + case.stream.len), .big);
+        // Its name, "p", and its compression method, 0.
+        const with = try std.mem.concat(gpa, u8, &.{ file[0..at], &len, "iCCP", "p\x00\x00", case.stream, &.{ 0, 0, 0, 0 }, file[at..] });
+        fixCrc(with, at);
+        var r: std.Io.Reader = .fixed(with);
+        const result = aperture.png.Decoder.init(testing.allocator, &r, .{ .limits = .{ .metadata = .fromRaw(case.limit) } });
+        if (case.refused) |err| {
+            try testing.expectError(err, result);
+            continue;
+        }
+        var d = try result;
+        defer d.deinit();
+        try testing.expectEqualSlices(u8, profile, d.info().icc.?);
+    }
+}
+
 test "decode reads through a buffer of 12 bytes, and a Decoder through one of a byte" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();

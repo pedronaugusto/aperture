@@ -14,6 +14,11 @@ All notable changes to aperture are documented here. The format follows
 - `jpeg.Decoder`'s field `icc` is `?[]const u8`, where it was `?[]u8`: the profile is the decoder's, read through it or
   `info().icc` until `deinit`. Copy it (`gpa.dupe(u8, icc)`) to change it.
 
+### Changed
+
+- PNG: an ICC profile is inflated once, whatever it inflates to, where one past four times its compressed size was
+  inflated again into each larger buffer.
+
 ### Fixed
 
 - JPEG: what `jpeg.Decoder.info` gives (the ICC profile, orientation, colour model) is settled by the segments before the
