@@ -30,8 +30,11 @@ All notable changes to aperture are documented here. The format follows
 - WebP: `Info.orientation` of a still image is read from the file's first EXIF chunk wherever it stands, after the image
   too, where the container's order puts it.
 - WebP: `webp.Decoder.decode` gives the image (an animation's first frame) on every call, after `nextFrame` has read the
-  last frame and after an error too. `nextFrame` after an error, a cancel included, gives that error again. What a still
-  image is decoded through is given back to `Limits.memory`.
+  last frame and after an error too, an animation's with the whole of `Limits.work`. `nextFrame` after an error, a cancel
+  included, gives that error again. What a still image is decoded through is given back to `Limits.memory`.
+- The image `decode` gives (of `webp.Decoder`, `gif.Decoder` and `jpeg.Decoder`) is held to `Limits.memory` while it is
+  made and given back once it is the caller's, so a decoder's later calls have the memory its first had. Each was charged
+  for the decoder's life, and enough calls ended in `TooLarge`.
 - GIF: a frame larger than the canvas is held to `Limits.pixels` and charged to `Limits.work` by its own pixels, all of
   which are decoded, before any of them is read.
 - GIF: `gif.Decoder.nextFrame` after an error, a cancel included, gives that error again.

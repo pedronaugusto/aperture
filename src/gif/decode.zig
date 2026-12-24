@@ -169,12 +169,14 @@ pub const Decoder = struct {
     /// The next frame composited (the first, of a new decoder), in `want`
     /// (not `indexed8`), allocated from the decoder's allocator; after the
     /// last, the canvas as it left it; the clear canvas for a file without
-    /// frames.
+    /// frames. The image is held to `Limits.memory` while it is made, and is
+    /// the caller's after.
     pub fn decode(d: *Decoder, io: Io, want: pixel.PixelFormat) ReadError!Image {
         if (want == .indexed8) return error.Unsupported;
         const stride = want.rowBytes(d.width.raw());
         const size = stride.mul(d.height.raw()) catch return d.fail(error.TooLarge, .limit, d.offset);
-        try d.charge(size.raw());
+        var held = d.budget.reserve(size.raw()) catch return d.fail(error.TooLarge, .limit, d.offset);
+        defer held.release();
         const pixels = try d.gpa.alloc(u8, size.raw());
         errdefer d.gpa.free(pixels);
         @memset(pixels, 0);

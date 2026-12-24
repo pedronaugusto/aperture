@@ -163,7 +163,9 @@ pub const Decoder = struct {
     /// The image in `want` (not `indexed8`), allocated from the decoder's
     /// allocator: an animation's first frame composited. The file is in
     /// memory, so each call reads from the first frame, whatever was read or
-    /// refused before it; `nextFrame` goes on after it.
+    /// refused before it, with the whole of `Limits.work`; `nextFrame` goes
+    /// on after it. The image is held to `Limits.memory` while it is made,
+    /// and is the caller's after.
     pub fn decode(d: *Decoder, io: Io, want: pixel.PixelFormat) ReadError!Image {
         if (want == .indexed8) return error.Unsupported;
         d.failed = null;
@@ -171,8 +173,14 @@ pub const Decoder = struct {
         if (d.animation) |*a| {
             a.next = 0;
             a.last = null;
+            d.work = .init(d.options.limits.work.raw());
         }
-        var image = try d.output(want);
+        const stride = want.rowBytes(d.width.raw());
+        const size = stride.mul(d.height.raw()) catch return fail(d.options, error.TooLarge, .limit, 0);
+        var held = d.budget.reserve(size.raw()) catch return fail(d.options, error.TooLarge, .limit, 0);
+        defer held.release();
+        const pixels = try d.gpa.alloc(u8, size.raw());
+        var image: Image = .{ .gpa = d.gpa, .width = d.width, .height = d.height, .format = want, .stride = stride, .pixels = pixels };
         errdefer image.deinit();
         _ = try d.nextFrame(io, image.mutable()) orelse aegis.assert.never("a still image is a frame, and an animation has one (demux)");
         return image;
@@ -208,18 +216,7 @@ pub const Decoder = struct {
         const f = a.demuxed.frames[a.next];
         const canvas_pixels = aegis.units.Count(Limits.Pixel, u64).fromRaw(d.width.raw()).mul(d.height.raw()) catch aegis.assert.never("2^24 by 2^24 pixels fit a u64");
         d.work.consume(canvas_pixels.raw()) catch return fail(d.options, error.TooLarge, .limit, f.start);
-        if (a.frames == null) {
-            try d.charge(Frames.memory(d.width, d.height).raw());
-            // The frame's own pixels, at most the canvas's, as rgba8.
-            const scratch = pixel.PixelFormat.rgba8.rowBytes(d.width.raw()).mul(d.height.raw()) catch return error.TooLarge;
-            try d.charge(scratch.raw());
-            a.scratch = try d.gpa.alloc(u8, scratch.raw());
-            a.frames = Frames.init(d.gpa, d.width, d.height) catch |err| {
-                d.gpa.free(a.scratch);
-                a.scratch = &.{};
-                return err;
-            };
-        }
+        if (a.frames == null) try d.startCanvas(a);
         // The frame's chunks as WebPDecode reads them.
         const header = container.parse(d.file[f.start..f.end], f.start, d.options.diagnostic) catch return error.Invalid;
         const c = header.still;
@@ -263,6 +260,22 @@ pub const Decoder = struct {
             .dispose = if (f.dispose_background) .background else .none,
             .blend = if (f.blend) .over else .source,
         };
+    }
+
+    /// Allocate the animation's canvas and the room its frames' own pixels
+    /// are decoded into, which the decoder keeps. Where either is refused, so
+    /// is the charge for both: a `decode` after finds it whole.
+    fn startCanvas(d: *Decoder, a: *Animation) ReadError!void {
+        const before = d.budget;
+        errdefer d.budget = before;
+        try d.charge(Frames.memory(d.width, d.height).raw());
+        // A frame's pixels, at most the canvas's, as rgba8.
+        const size = pixel.PixelFormat.rgba8.rowBytes(d.width.raw()).mul(d.height.raw()) catch return fail(d.options, error.TooLarge, .limit, 0);
+        try d.charge(size.raw());
+        const scratch = try d.gpa.alloc(u8, size.raw());
+        errdefer d.gpa.free(scratch);
+        a.frames = try Frames.init(d.gpa, d.width, d.height);
+        a.scratch = scratch;
     }
 
     /// A still image as the one frame it is.
@@ -333,18 +346,6 @@ pub const Decoder = struct {
 
     fn charge(d: *Decoder, bytes: usize) error{TooLarge}!void {
         d.budget.consume(bytes) catch return fail(d.options, error.TooLarge, .limit, 0);
-    }
-
-    /// An image of the decoder's size in `want`, its pixels charged to the
-    /// budget and not yet written.
-    fn output(d: *Decoder, want: pixel.PixelFormat) ReadError!Image {
-        const w = d.width.raw();
-        const h = d.height.raw();
-        const stride = want.rowBytes(w);
-        const size = stride.mul(h) catch return fail(d.options, error.TooLarge, .limit, 0);
-        try d.charge(size.raw());
-        const px = try d.gpa.alloc(u8, size.raw());
-        return .{ .gpa = d.gpa, .width = d.width, .height = d.height, .format = want, .stride = stride, .pixels = px };
     }
 
     pub fn deinit(d: *Decoder) void {

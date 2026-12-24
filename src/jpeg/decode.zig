@@ -693,13 +693,16 @@ pub const Decoder = struct {
     /// The image in `want` (not `indexed8`), allocated from the decoder's
     /// allocator. CMYK becomes RGB: each channel its complement weighted by
     /// black's, Adobe's inverted samples read as they are stored. The
-    /// samples are read as `samples` reads them: once, or the same error.
+    /// samples are read as `samples` reads them: once, or the same error. The
+    /// image is held to `Limits.memory` while it is made, and is the caller's
+    /// after.
     pub fn decode(d: *Decoder, io: Io, want: pixel.PixelFormat) ReadError!Image {
         if (want == .indexed8) return error.Unsupported;
         const s = try d.samples(io);
         const stride = want.rowBytes(d.width.raw());
         const size = stride.mul(d.height.raw()) catch return d.src.fail(error.TooLarge, .limit, 0);
-        try d.charge(size.raw());
+        var held = d.budget.reserve(size.raw()) catch return d.src.fail(error.TooLarge, .limit, 0);
+        defer held.release();
         const px = try d.gpa.alloc(u8, size.raw());
         errdefer d.gpa.free(px);
         var image: Image = .{ .gpa = d.gpa, .width = d.width, .height = d.height, .format = want, .stride = stride, .pixels = px };
