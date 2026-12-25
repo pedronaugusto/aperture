@@ -66,22 +66,26 @@ saved: []u8,
 /// frame's rectangle: twice the canvas's bytes, which the caller charges
 /// before (`memory`).
 pub fn init(gpa: Allocator, width: Image.Dimension, height: Image.Dimension) Allocator.Error!Frames {
-    const bytes = canvasBytes(width, height).raw();
-    const canvas = try gpa.alloc(u8, bytes);
+    const size = pixel.PixelFormat.rgba16.rowBytes(width.raw()).mul(height.raw()) catch return error.OutOfMemory;
+    const canvas = try gpa.alloc(u8, size.raw());
     errdefer gpa.free(canvas);
     @memset(canvas, 0);
-    const saved = try gpa.alloc(u8, bytes);
+    const saved = try gpa.alloc(u8, size.raw());
     return .{ .gpa = gpa, .width = width, .height = height, .canvas = canvas, .saved = saved };
 }
 
-fn canvasBytes(width: Image.Dimension, height: Image.Dimension) aegis.units.Bytes(usize) {
-    const line = pixel.PixelFormat.rgba16.rowBytes(width.raw());
-    return line.mul(height.raw()) catch aegis.assert.never("2^24 by 2^24 pixels of 8 bytes fit a usize where a decoder runs");
+/// The bytes `init` allocates; the most a `usize` holds where they are more.
+pub fn memory(width: Image.Dimension, height: Image.Dimension) aegis.units.Bytes(usize) {
+    return memoryIn(usize, width, height) catch .fromRaw(std.math.maxInt(usize));
 }
 
-/// The bytes `init` allocates.
-pub fn memory(width: Image.Dimension, height: Image.Dimension) aegis.units.Bytes(usize) {
-    return canvasBytes(width, height).mul(2) catch aegis.assert.never("twice the canvas fits a usize where a decoder runs");
+/// Private: `memory` as a `Size`, refused where it is more than a `Size`
+/// holds: a decoder's canvas past the address space is `TooLarge`.
+pub fn memoryIn(comptime Size: type, width: Image.Dimension, height: Image.Dimension) error{Overflow}!aegis.units.Bytes(Size) {
+    const line = pixel.PixelFormat.rgba16.rowBytes(width.raw()).convert(u64);
+    const canvas = line.mul(height.raw()) catch aegis.assert.never("2^24 by 2^24 pixels of 8 bytes fit a u64");
+    const both = canvas.mul(2) catch aegis.assert.never("twice 2^51 bytes fit a u64");
+    return both.convert(Size);
 }
 
 pub fn deinit(f: *Frames) void {
@@ -183,6 +187,15 @@ fn over(s: pixel.Rgba16, d: pixel.Rgba16) pixel.Rgba16 {
     for (0..3) |i| out[i] = @intCast((@as(u64, s[i]) * sa * 65535 + @as(u64, d[i]) * da * (65535 - sa) + a / 2) / a);
     out[3] = @intCast((a + 32767) / 65535);
     return out;
+}
+
+test "memory: twice the canvas, refused where a 32-bit size cannot hold it" {
+    // 2^14 by 2^14 pixels, twice over at 8 bytes each: 2^32 bytes.
+    try std.testing.expectError(error.Overflow, memoryIn(u32, .literal(1 << 14), .literal(1 << 14)));
+    try std.testing.expectError(error.Overflow, memoryIn(u32, .literal(1 << 24), .literal(1 << 24)));
+    // A row fewer fits.
+    try std.testing.expectEqual(@as(u32, 0xfffc0000), (try memoryIn(u32, .literal(1 << 14), .literal((1 << 14) - 1))).raw());
+    try std.testing.expectEqual(@as(u64, 1 << 52), (try memoryIn(u64, .literal(1 << 24), .literal(1 << 24))).raw());
 }
 
 test "over: an opaque source replaces, a clear one leaves, half over clear keeps its colour" {

@@ -429,8 +429,9 @@ pub const Decoder = struct {
     /// Every scan into the coefficients, and the samples they render to.
     fn everyScan(d: *Decoder, io: Io) ReadError![]u8 {
         for (d.components[0..d.count]) |*c| {
-            const n = @as(usize, c.blocks_w) * c.blocks_h * 64;
-            try d.charge(n * 2);
+            const size = coefficientBytes(usize, c.blocks_w, c.blocks_h) catch return d.src.fail(error.TooLarge, .limit, 0);
+            try d.charge(size.raw());
+            const n = size.ratio(.fromRaw(@sizeOf(i16))) catch aegis.assert.never("a coefficient is two bytes, never none");
             c.coefs = try d.gpa.alloc(i16, n);
             @memset(c.coefs, 0);
         }
@@ -594,6 +595,7 @@ pub const Decoder = struct {
         const smoothed = d.smoothing();
         for (d.components[0..d.count], 0..) |*c, ci| {
             const stride: usize = @as(usize, c.blocks_w) * 8;
+            // Half the bytes of its coefficients, which are in memory.
             const blocks = aegis.units.Bytes(usize).fromRaw(stride * c.blocks_h * 8);
             try d.charge((blocks.add(area) catch return d.src.fail(error.TooLarge, .limit, 0)).raw());
             const plane = try d.gpa.alloc(u8, blocks.raw());
@@ -773,6 +775,22 @@ fn cmykToRgb(p: [4]u8, inverted: bool) [3]u8 {
         out[i] = @intCast((c * k + 127) / 255);
     }
     return out;
+}
+
+/// The bytes of `w` by `h` blocks of coefficients, as a `Size`; refused where
+/// they are more than it holds.
+fn coefficientBytes(comptime Size: type, w: u32, h: u32) error{Overflow}!aegis.units.Bytes(Size) {
+    const row = aegis.units.Bytes(u64).fromRaw(@as(u64, w) * @sizeOf([64]i16));
+    const size = row.mul(h) catch return error.Overflow;
+    return size.convert(Size);
+}
+
+test "coefficientBytes: 128 bytes a block, refused where a 32-bit size cannot hold them" {
+    // The blocks of a 65535 by 65535 image, whose coefficients are 2^33 bytes.
+    try std.testing.expectError(error.Overflow, coefficientBytes(u32, 1 << 13, 1 << 13));
+    try std.testing.expectError(error.Overflow, coefficientBytes(u32, 1 << 13, 1 << 12));
+    try std.testing.expectEqual(@as(u32, 0xfff00000), (try coefficientBytes(u32, 1 << 13, (1 << 12) - 1)).raw());
+    try std.testing.expectEqual(@as(u64, 1 << 33), (try coefficientBytes(u64, 1 << 13, 1 << 13)).raw());
 }
 
 fn divUp(a: u32, b: u32) u32 {

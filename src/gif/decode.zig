@@ -218,7 +218,8 @@ pub const Decoder = struct {
         if (own_pixels.compare(d.options.limits.pixels) == .gt) return d.fail(error.TooLarge, .limit, desc.at);
         d.work.consume(@max(canvas_pixels.raw(), own_pixels.raw())) catch return d.fail(error.TooLarge, .limit, desc.at);
         if (d.frames == null) {
-            try d.charge(Frames.memory(d.width, d.height).raw());
+            const canvas = Frames.memoryIn(usize, d.width, d.height) catch return d.fail(error.TooLarge, .limit, desc.at);
+            try d.charge(canvas.raw());
             d.frames = try Frames.init(d.gpa, d.width, d.height);
         }
         if (d.lzw == null) {
@@ -299,7 +300,8 @@ pub const Decoder = struct {
                     // The bytes before the bad code are placed first: past
                     // the frame, they are its refusal.
                     const before = diagnostic.output.sub(given) catch aegis.assert.never("warp counts every byte it gave, these included");
-                    try place.put(d, output[0..before.raw()], at);
+                    const placed = before.convert(usize) catch aegis.assert.never("one call gives at most the output it has");
+                    try place.put(d, output[0..placed.raw()], at);
                     return d.fail(error.Invalid, .pixel_data, at);
                 };
                 given = given.add(.fromRaw(step.out_len)) catch aegis.assert.never("a frame's bytes fit a u64");

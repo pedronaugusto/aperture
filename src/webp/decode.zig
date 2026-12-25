@@ -268,7 +268,8 @@ pub const Decoder = struct {
     fn startCanvas(d: *Decoder, a: *Animation) ReadError!void {
         const before = d.budget;
         errdefer d.budget = before;
-        try d.charge(Frames.memory(d.width, d.height).raw());
+        const canvas = Frames.memoryIn(usize, d.width, d.height) catch return fail(d.options, error.TooLarge, .limit, 0);
+        try d.charge(canvas.raw());
         // A frame's pixels, at most the canvas's, as rgba8.
         const size = pixel.PixelFormat.rgba8.rowBytes(d.width.raw()).mul(d.height.raw()) catch return fail(d.options, error.TooLarge, .limit, 0);
         try d.charge(size.raw());

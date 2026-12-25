@@ -63,7 +63,8 @@ const Decode = struct {
         c.gpa.free(c.buf);
     }
     fn run(c: *Decode, units: u64) Error!void {
-        for (0..units) |_| {
+        var left = units;
+        while (left > 0) : (left -= 1) {
             var r: Io.Reader = .fixed(c.file);
             if (!c.rows) {
                 var image = try aperture.decode(c.gpa, c.io, &r, .rgba8, .{});
@@ -91,7 +92,8 @@ const Encode = struct {
         c.out.deinit();
     }
     fn run(c: *Encode, units: u64) Error!void {
-        for (0..units) |_| {
+        var left = units;
+        while (left > 0) : (left -= 1) {
             c.out.clearRetainingCapacity();
             try aperture.png.encode(c.gpa, &c.out.writer, c.image, .{ .mode = c.mode });
         }
@@ -121,7 +123,8 @@ const Resize = struct {
     fn run(c: *Resize, units: u64) Error!void {
         const w, const h = try c.half();
         const out: aperture.Mutable = .{ .width = w, .height = h, .format = .rgba8, .stride = aperture.PixelFormat.rgba8.rowBytes(w.raw()), .pixels = c.dst };
-        for (0..units) |_| try aperture.resize(c.gpa, out, c.image, .{ .filter = c.filter });
+        var left = units;
+        while (left > 0) : (left -= 1) try aperture.resize(c.gpa, out, c.image, .{ .filter = c.filter });
     }
 };
 
@@ -130,7 +133,8 @@ const Quantize = struct {
     image: aperture.View,
 
     fn run(c: *Quantize, units: u64) Error!void {
-        for (0..units) |_| {
+        var left = units;
+        while (left > 0) : (left -= 1) {
             var q = try aperture.quantize(c.gpa, c.image, .{});
             q.deinit();
         }

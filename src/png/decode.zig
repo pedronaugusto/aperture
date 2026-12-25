@@ -397,7 +397,8 @@ pub const Decoder = struct {
     pub fn memory(d: *const Decoder, want: pixel.PixelFormat) aegis.units.Bytes(usize) {
         // Past the address space, the most a usize holds: no budget admits it.
         const rows = want.rowBytes(d.header.width.raw()).mul(d.header.height.raw()) catch return .fromRaw(std.math.maxInt(usize));
-        return rows.add(.fromRaw(filteredLen(d.header, d.header.width.raw(), d.header.height.raw()))) catch .fromRaw(std.math.maxInt(usize));
+        const filtered = filteredLen(usize, d.header, d.header.width.raw(), d.header.height.raw()) catch return .fromRaw(std.math.maxInt(usize));
+        return rows.add(filtered) catch .fromRaw(std.math.maxInt(usize));
     }
 
     /// The whole image in `want`, allocated from the decoder's allocator;
@@ -639,12 +640,17 @@ pub const Decoder = struct {
     fn pixelsInto(d: *Decoder, io: Io, data: []const u8, at: u64, out: Image.Mutable) ReadError!void {
         const w = out.width.raw();
         const h = out.height.raw();
-        const expected = filteredLen(d.header, w, h);
-        try d.charge(expected + warp.inflate_margin);
-        const rows = try d.gpa.alloc(u8, expected + warp.inflate_margin);
+        const filtered = filteredLen(usize, d.header, w, h) catch return d.chunk.fail(error.TooLarge, .limit, at);
+        const room = filtered.add(.fromRaw(warp.inflate_margin)) catch return d.chunk.fail(error.TooLarge, .limit, at);
+        try d.charge(room.raw());
+        const rows = try d.gpa.alloc(u8, room.raw());
         defer d.gpa.free(rows);
-        const out_len = try d.inflateBanded(io, data, rows, at);
-        if (out_len != expected) return d.chunk.fail(if (out_len < expected) error.Truncated else error.Invalid, .pixel_data, at);
+        const inflated: aegis.units.Bytes(usize) = .fromRaw(try d.inflateBanded(io, data, rows, at));
+        switch (inflated.compare(filtered)) {
+            .eq => {},
+            .lt => return d.chunk.fail(error.Truncated, .pixel_data, at),
+            .gt => return d.chunk.fail(error.Invalid, .pixel_data, at),
+        }
 
         const native_format = d.native();
         const scratch_bytes = native_format.rowBytes(w).add(.fromRaw(d.header.rowBytes(w))) catch return d.chunk.fail(error.TooLarge, .limit, 8);
@@ -765,7 +771,8 @@ pub const Decoder = struct {
             return .{ .rect = whole, .delay = .{ .num = 0, .den = 100 }, .dispose = .none, .blend = .source };
         };
         if (d.frames == null) {
-            try d.charge(Frames.memory(d.header.width, d.header.height).raw());
+            const canvas = Frames.memoryIn(usize, d.header.width, d.header.height) catch return d.chunk.fail(error.TooLarge, .limit, 8);
+            try d.charge(canvas.raw());
             d.frames = try Frames.init(d.gpa, d.header.width, d.header.height);
         }
         // The canvas stays; what a frame is decoded through is freed on return.
@@ -908,12 +915,23 @@ fn sameSize(n: u32, d: Image.Dimension) bool {
 }
 
 /// The bytes of every pass's filtered rows of a `w` by `h` image, filter
-/// bytes included.
-fn filteredLen(h: Header, width: u32, height: u32) usize {
-    var total: usize = 0;
+/// bytes included, as a `Size`; refused where they are more than it holds.
+fn filteredLen(comptime Size: type, h: Header, width: u32, height: u32) error{Overflow}!aegis.units.Bytes(Size) {
+    // At most 2^24 rows of 2^27 bytes, and Adam7's passes: a u64 holds them.
+    var total: u64 = 0;
     var passes: Passes = .{ .width = width, .height = height, .interlaced = h.interlaced };
-    while (passes.next()) |p| total += @as(usize, p.height) * (1 + h.rowBytes(p.width));
-    return total;
+    while (passes.next()) |p| total += @as(u64, p.height) * (1 + h.rowBytes(p.width));
+    return aegis.units.Bytes(u64).fromRaw(total).convert(Size);
+}
+
+test "filteredLen: a filter byte and a row for each, refused where a 32-bit size cannot hold them" {
+    var h: Header = .{ .width = .literal(1 << 14), .height = .literal(1 << 15), .depth = 16, .colour = .rgba, .interlaced = false };
+    // 2^15 rows of 2^17 bytes: 2^32, and the filter bytes.
+    try std.testing.expectError(error.Overflow, filteredLen(u32, h, 1 << 14, 1 << 15));
+    try std.testing.expectEqual(@as(u64, (1 << 32) + (1 << 15)), (try filteredLen(u64, h, 1 << 14, 1 << 15)).raw());
+    try std.testing.expectEqual(@as(u32, ((1 << 17) + 1) * ((1 << 15) - 1)), (try filteredLen(u32, h, 1 << 14, (1 << 15) - 1)).raw());
+    h.interlaced = true;
+    try std.testing.expectError(error.Overflow, filteredLen(u32, h, 1 << 14, 1 << 15));
 }
 
 /// Sample `x` of a row of `depth`-bit samples (at most 8), most significant

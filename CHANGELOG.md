@@ -5,6 +5,12 @@ All notable changes to aperture are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- aperture compiles for 32-bit targets, where the GIF decoder stopped at a type error.
+- On a 32-bit target, an animation's canvas, a PNG's rows or a JPEG's coefficients that take more bytes than a `usize`
+  holds are refused with `TooLarge`, as any image past `Limits.memory` is.
+
 ## [0.2.0] - 2026-12-25
 
 ### Breaking
