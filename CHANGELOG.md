@@ -5,6 +5,8 @@ All notable changes to aperture are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-25
+
 ### Breaking
 
 - `png.Encoder.finish` returns the PNG's length as `aegis.units.Bytes(u64)`, where it returned an `aegis.own.MustUse` of
@@ -16,6 +18,7 @@ All notable changes to aperture are documented here. The format follows
 
 ### Changed
 
+- Pins aegis 0.6.0 and warp 0.6.0.
 - PNG: an ICC profile is inflated once, whatever it inflates to, where one past four times its compressed size was
   inflated again into each larger buffer.
 
