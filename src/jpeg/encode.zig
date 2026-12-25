@@ -51,6 +51,9 @@ pub const Error = error{
     TooLarge,
 };
 
+/// A side of a JPEG in pixels, within which no count of its blocks or samples here passes a u32.
+const Side = aegis.int.Ranged(u32, 1, markers.max_side);
+
 /// Private: a component of the frame.
 pub const Component = struct {
     id: u8,
@@ -68,9 +71,8 @@ pub const Component = struct {
 
 /// Write `image` as a JPEG.
 pub fn encode(gpa: Allocator, writer: *Io.Writer, image: Image.View, options: Options) Error!void {
-    const w = image.width.raw();
-    const h = image.height.raw();
-    if (w > markers.max_side or h > markers.max_side) return error.TooLarge;
+    const w = (Side.init(image.width.raw()) catch return error.TooLarge).widen(u32);
+    const h = (Side.init(image.height.raw()) catch return error.TooLarge).widen(u32);
     const gray = switch (image.format) {
         .gray8, .gray16, .graya8, .graya16 => true,
         else => false,
