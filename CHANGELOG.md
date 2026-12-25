@@ -11,7 +11,7 @@ All notable changes to aperture are documented here. The format follows
   it: write `const length = try encoder.finish();` for the `take`, and `_ = try encoder.finish();` for the `acknowledge`.
 - `Frames.draw` takes an `Io` before the frame's rectangle, checks it for a cancel once per band of the frame's rows, and
   returns `Io.Cancelable!void`: write `try frames.draw(io, rect, ...)` for `frames.draw(rect, ...)`.
-- `jpeg.Decoder`'s field `icc` is `?[]const u8`, where it was `?[]u8`: the profile is the decoder's, read through it or
+- `jpeg.Decoder.icc` is `?[]const u8`, where it was `?[]u8`: the profile is the decoder's, read through it or
   `info().icc` until `deinit`. Copy it (`gpa.dupe(u8, icc)`) to change it.
 
 ### Changed
