@@ -57,6 +57,8 @@ pub fn dev(b: *std.Build, tools: type) void {
     test_step.dependOn(examples);
     check.dependOn(&example.step);
     b.getInstallStep().dependOn(&tests.step);
+    // A plain consumer: aperture, warp and aegis, nothing of aperture's development.
+    tools.preflight.addConsumerCheck(b, p, .{ .package = "aperture", .program = p.path("examples/usage.zig") });
     // The nightly tier runs the decoders' properties under Zig's fuzzer.
     tools.preflight.addCi(b, p, .{
         .tests = test_step,
@@ -68,8 +70,6 @@ pub fn dev(b: *std.Build, tools: type) void {
             .optimize = optimize,
         },
     });
-    // A plain consumer: aperture, warp and aegis, nothing of aperture's development.
-    tools.preflight.addConsumerCheck(b, p, .{ .package = "aperture", .program = p.path("examples/usage.zig") });
 }
 
 /// What the benchmark program imports: aperture, as a consumer builds it.

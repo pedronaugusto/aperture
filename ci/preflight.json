@@ -1,32 +1,11 @@
 {
   "site": {"description": "Image codecs for Zig: PNG (with APNG), JPEG, GIF and WebP decoding, PNG and JPEG encoding, streaming with limits charged up front", "category": "graphics", "license": "MIT AND IJG"},
   "policy": "family",
-  "sources": [
-    "src"
-  ],
-  "test_roots": [
-    "src/tests.zig"
-  ],
-  "test_support": [
-    "src/testing"
-  ],
   "test_dependencies": [],
-  "extra_checks": [
-    [
-      "zig",
-      "build",
-      "check-consumer"
-    ]
-  ],
   "shipped": {
     "LICENSES": "the IJG's terms, which travel with the JPEG decoder's code that follows its work"
   },
-  "function_exceptions": {},
   "layout_exceptions": {},
-  "glint_paths": [
-    "src",
-    "build.zig"
-  ],
   "docs": {
     "zig build docs -- encode": {
       "source": "examples/usage.zig",
