@@ -10,6 +10,9 @@ const pixel = @import("pixel.zig");
 const Image = @import("Image.zig");
 const Limits = @import("Limits.zig");
 
+/// How `resize` weighs the source pixels around each output pixel: from the
+/// fastest to the sharpest. Scaled down, all but `nearest` widen to cover
+/// every source pixel.
 pub const Filter = enum {
     /// The source pixel whose centre is nearest: no blending.
     nearest,
@@ -60,6 +63,7 @@ fn cubic(x: f32, b: f32, c: f32) f32 {
     return 0;
 }
 
+/// How `resize` samples: its filter, and the light it blends in.
 pub const Options = struct {
     filter: Filter = .catmull_rom,
     /// Resample in linear light: the samples are taken as sRGB-encoded,
@@ -67,6 +71,7 @@ pub const Options = struct {
     linear: bool = false,
 };
 
+/// What `resize` can fail with.
 pub const Error = error{
     OutOfMemory,
     /// `indexed8` is written by quantizing, not resizing.

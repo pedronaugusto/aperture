@@ -6,6 +6,8 @@ const pixel = @import("pixel.zig");
 const Image = @import("Image.zig");
 const resize = @import("resize.zig");
 
+/// Whether `convert` changes how samples encode light: sRGB-encoded, as
+/// files store them, or linear, as blending wants them.
 pub const Transfer = enum {
     /// Samples converted as they are stored.
     keep,
@@ -15,6 +17,7 @@ pub const Transfer = enum {
     to_srgb,
 };
 
+/// What `convert` changes beside the pixel format.
 pub const Options = struct {
     transfer: Transfer = .keep,
     /// Composite every pixel over this opaque colour (16-bit, in the
@@ -22,6 +25,7 @@ pub const Options = struct {
     background: ?[3]u16 = null,
 };
 
+/// What `convert` can fail with.
 pub const Error = error{
     /// The images' dimensions differ.
     SizeMismatch,

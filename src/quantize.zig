@@ -11,6 +11,7 @@ const aegis = @import("aegis");
 const pixel = @import("pixel.zig");
 const Image = @import("Image.zig");
 
+/// How `quantize` picks a palette and maps the pixels onto it.
 pub const Options = struct {
     /// The most entries the palette may have: 2 to 256.
     colours: aegis.int.Ranged(u16, 2, 256) = .literal(256),
@@ -20,6 +21,7 @@ pub const Options = struct {
     refine: u8 = 4,
 };
 
+/// What `quantize` can fail with: its histogram and its image are allocated.
 pub const Error = error{OutOfMemory};
 
 /// One distinct colour and how many pixels have it.

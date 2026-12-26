@@ -56,11 +56,15 @@ pub fn detect(prefix: []const u8) ?Format {
     return null;
 }
 
+/// What `decode` may spend on an image, and where it says why it refused
+/// one.
 pub const DecodeOptions = struct {
     limits: Limits = .{},
     diagnostic: ?*Diagnostic = null,
 };
 
+/// What `decode` can fail with, whichever format the image is in.
+/// `DecodeOptions.diagnostic` says where the bytes were refused and why.
 pub const DecodeError = png.InitError || png.ReadError || gif.InitError || gif.ReadError || jpeg.InitError || jpeg.ReadError || webp.InitError || webp.ReadError;
 
 /// One-shot: the format from the first bytes, its header, then the whole

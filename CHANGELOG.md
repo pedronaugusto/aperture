@@ -5,6 +5,10 @@ All notable changes to aperture are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Every name a module exports has a doc comment.
+
 ## [0.2.1] - 2026-12-26
 
 ### Fixed

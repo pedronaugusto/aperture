@@ -5,6 +5,7 @@ const aegis = @import("aegis");
 const Image = @import("Image.zig");
 const Info = @import("Info.zig");
 
+/// What `orient` can fail with.
 pub const Error = error{
     /// `dst` is not `src`'s size turned as `orientation` turns it, or the
     /// formats differ.
