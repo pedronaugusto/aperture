@@ -23,12 +23,13 @@ In:
 
 Out, by decision:
 
-- AVIF, HEIC, JPEG XL, TIFF, BMP, ICO, and GIF and WebP encoders: until a consumer needs them.
 - Colour management (applying ICC profiles, `gAMA`, `cHRM`, `cICP`): a colour engine's job. aperture
   hands the profile bytes to the caller and assumes sRGB.
 - Metadata: of EXIF the orientation alone is read; XMP and text chunks are skipped, and nothing is
   written but the pixels.
 - Drawing and GPU paths: the caller's.
+
+Not there yet: AVIF, HEIC, JPEG XL, TIFF, BMP and ICO, and encoders for GIF and WebP.
 
 ## Architecture
 
