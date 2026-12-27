@@ -8,6 +8,7 @@ All notable changes to aperture are documented here. The format follows
 ### Changed
 
 - Every name a module exports has a doc comment.
+- Pins warp 0.7.0.
 
 ## [0.2.1] - 2026-12-26
 
