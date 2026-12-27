@@ -17,6 +17,14 @@ WebPAnimDecoder composites them. JPEG encodes gray, 4:4:4 and 4:2:0 at any quali
 standard Huffman tables, optimized ones or progressive scans, to libjpeg-turbo's files byte for
 byte.
 
+## Install
+
+Requires Zig 0.17.1. Fetch with
+`zig fetch --save "git+https://github.com/pedronaugusto/aperture#v0.2.1"`, then obtain the
+`aperture` module through `b.dependency` and add it to your executable's imports. It depends on
+[aegis](https://github.com/pedronaugusto/aegis) and [warp](https://github.com/pedronaugusto/warp),
+which the fetch brings with it.
+
 ## Usage
 
 Write an image as a PNG:
