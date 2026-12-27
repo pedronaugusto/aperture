@@ -20,7 +20,7 @@ byte.
 ## Install
 
 Requires Zig 0.17.1. Fetch with
-`zig fetch --save "git+https://github.com/pedronaugusto/aperture#v0.2.1"`, then obtain the
+`zig fetch --save "git+https://github.com/pedronaugusto/aperture#v0.2.2"`, then obtain the
 `aperture` module through `b.dependency` and add it to your executable's imports. It depends on
 [aegis](https://github.com/pedronaugusto/aegis) and [warp](https://github.com/pedronaugusto/warp),
 which the fetch brings with it.
