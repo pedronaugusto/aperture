@@ -132,26 +132,28 @@ test "every format gives back the pixels it was given" {
 fn anyBytes(_: void, case: *shakedown.Case) !void {
     var palette: [256][4]u8 = undefined;
     const image = try anyImage(case, &palette);
+    inline for (formats) |format| try changed(format, case, image.view());
+}
+
+fn changed(comptime format: type, case: *shakedown.Case, image: aperture.View) !void {
     const gen = shakedown.gen;
-    inline for (formats) |format| {
-        const file = try written(format, image.view());
-        defer testing.allocator.free(file);
-        for (0..gen.intRange(case.source, usize, 1, 6)) |_| {
-            // Mostly the header, where most of the rules are.
-            const within = if (gen.boolean(case.source)) @min(file.len, 60) else file.len;
-            file[gen.intRange(case.source, usize, 0, within - 1)] = gen.int(case.source, u8);
-        }
-        const cut = gen.intRange(case.source, usize, 0, file.len);
-        const input = if (gen.boolean(case.source)) file else file[0..cut];
-        var r: std.Io.Reader = .fixed(input);
-        var diagnostic: aperture.Diagnostic = .{};
-        const limits: aperture.Limits = .{ .memory = .literal("4MiB") };
-        var d = format.Decoder.init(testing.allocator, &r, .{ .limits = limits, .diagnostic = &diagnostic }) catch continue;
-        defer d.deinit();
-        for ([_]PixelFormat{ .rgba8, d.info().native }) |want| {
-            var back = d.decode(testing.io, want) catch continue;
-            back.deinit();
-        }
+    const file = try written(format, image);
+    defer testing.allocator.free(file);
+    for (0..gen.intRange(case.source, usize, 1, 6)) |_| {
+        // Mostly the header, where most of the rules are.
+        const within = if (gen.boolean(case.source)) @min(file.len, 60) else file.len;
+        file[gen.intRange(case.source, usize, 0, within - 1)] = gen.int(case.source, u8);
+    }
+    const cut = gen.intRange(case.source, usize, 0, file.len);
+    const input = if (gen.boolean(case.source)) file else file[0..cut];
+    var r: std.Io.Reader = .fixed(input);
+    var diagnostic: aperture.Diagnostic = .{};
+    const limits: aperture.Limits = .{ .memory = .literal("4MiB") };
+    var d = format.Decoder.init(testing.allocator, &r, .{ .limits = limits, .diagnostic = &diagnostic }) catch return;
+    defer d.deinit();
+    for ([_]PixelFormat{ .rgba8, d.info().native }) |want| {
+        var back = d.decode(testing.io, want) catch continue;
+        back.deinit();
     }
 }
 
