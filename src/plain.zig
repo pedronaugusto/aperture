@@ -76,8 +76,16 @@ pub const Header = struct {
     /// The bytes a stored row takes, where the codec reads one whole. At most
     /// a few to a pixel, so a `usize` holds them.
     stored: usize = 0,
+    /// Alpha that is zero in every pixel is none, and the image opaque. Of a
+    /// `native` with alpha.
+    zero_alpha_is_none: bool = false,
     colour: Info.Colour = .{},
     density: ?Info.Density = null,
+
+    /// Which of the image's rows the `i`th stored is.
+    fn place(h: Header, i: usize) usize {
+        return if (h.bottom_up) h.height.raw() - 1 - i else i;
+    }
 };
 
 /// How often a decode checks its `io` for a cancel.
@@ -125,11 +133,21 @@ pub fn read(comptime Codec: type, gpa: Allocator, io: Io, budget: *aegis.bounded
 
     var image: Image = .{ .gpa = gpa, .width = header.width, .height = header.height, .format = want, .stride = stride, .pixels = pixels, .palette = own_palette };
     const out = image.mutable();
+    // Until a row has alpha, each is made opaque; the first that has some
+    // makes those before it clear, as they were stored.
+    var has_alpha = !header.zero_alpha_is_none;
     for (0..height) |i| {
         if (i % band_rows == 0) try io.checkCancel();
-        const dst = out.row(if (header.bottom_up) height - 1 - i else i);
+        const dst = out.row(header.place(i));
         const native = if (direct) dst else scratch[header.stored..];
         try codec.row(src, scratch[0..header.stored], native);
+        if (!has_alpha) {
+            has_alpha = pixel.anyAlpha(header.native, native);
+            if (!has_alpha) pixel.makeOpaque(header.native, native) else for (0..i) |before| {
+                if (before % band_rows == 0) try io.checkCancel();
+                pixel.makeClear(want, out.row(header.place(before)));
+            }
+        }
         if (!direct) pixel.convertRow(want, dst, header.native, native, width, palette);
     }
     try codec.end(src);

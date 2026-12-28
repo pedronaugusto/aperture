@@ -3,7 +3,9 @@
 //! listed, 24 bits, or 32 with alpha written.
 //!
 //! The fourth byte of a pixel of 32 bits is its alpha where a mask says so, and
-//! nothing without one. A V5 header's colour profile is not read: it lies after
+//! nothing without one. Where it is zero in every pixel of an image it is taken
+//! for none, and the image is opaque: writers name the mask and leave the byte
+//! at zero, and other decoders show their files. A V5 header's colour profile is not read: it lies after
 //! the pixels, which `info` comes before.
 
 const plain = @import("plain.zig");

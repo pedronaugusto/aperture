@@ -26,7 +26,8 @@ pub const Error = error{
 /// Write `image` as a BMP: gray and an opaque `indexed8` image in 8 bits with
 /// their colours listed, other opaque ones in 24, and one with alpha in 32 with
 /// a V4 header, whose masks say which byte alpha is; 16-bit samples narrowed to
-/// 8. Allocates nothing.
+/// 8. An image that is clear in every pixel reads back opaque, here and
+/// elsewhere, as a BMP has no way to say it is. Allocates nothing.
 pub fn encode(writer: *Io.Writer, image: Image.View, options: Options) Error!void {
     const density: [2]u32 = if (options.density) |given| blk: {
         const d = given.in(.metre) orelse return error.UnsupportedDensity;

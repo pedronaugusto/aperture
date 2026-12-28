@@ -160,6 +160,39 @@ pub inline fn convertRow(to: PixelFormat, dst: []u8, from: PixelFormat, src: []c
     } else for (0..width) |x| put(to, dst, x, get(from, src, x, palette));
 }
 
+/// Whether any pixel of a row in `f`, which has alpha, has some.
+pub fn anyAlpha(f: PixelFormat, row: []const u8) bool {
+    const sample = alphaBytes(f);
+    var at: usize = f.bytes() - sample;
+    while (at < row.len) : (at += f.bytes()) for (row[at..][0..sample]) |b| if (b != 0) return true;
+    return false;
+}
+
+/// Makes every pixel of a row in `f`, which has straight alpha, opaque.
+pub fn makeOpaque(f: PixelFormat, row: []u8) void {
+    fillAlpha(f, row, 255);
+}
+
+/// Makes every pixel of a row clear, as `put` writes one of its colour and no
+/// alpha. A format without alpha has nothing to change.
+pub fn makeClear(f: PixelFormat, row: []u8) void {
+    switch (f) {
+        .rgba8_premultiplied, .bgra8_premultiplied => @memset(row, 0),
+        else => if (f.hasAlpha()) fillAlpha(f, row, 0),
+    }
+}
+
+fn fillAlpha(f: PixelFormat, row: []u8, value: u8) void {
+    const sample = alphaBytes(f);
+    var at: usize = f.bytes() - sample;
+    while (at < row.len) : (at += f.bytes()) @memset(row[at..][0..sample], value);
+}
+
+/// The bytes of a pixel's alpha, its last.
+fn alphaBytes(f: PixelFormat) u4 {
+    return if (f.wide()) 2 else 1;
+}
+
 /// Whether two formats differ in the order of their channels alone.
 fn reordered(a: PixelFormat, b: PixelFormat) bool {
     return switch (a) {
@@ -221,6 +254,32 @@ test "8 and 16 bits: widening is exact and narrowing rounds to nearest" {
     try testing.expectEqual(@as(u8, 0), narrow(128));
     try testing.expectEqual(@as(u8, 1), narrow(129));
     try testing.expectEqual(@as(u8, 255), narrow(65535));
+}
+
+test "a row made clear is what its pixels are written as without alpha" {
+    const testing = @import("std").testing;
+    const all = @import("std").enums.values(PixelFormat);
+    for (all) |f| {
+        if (f == .indexed8) continue;
+        var got: [2 * 8]u8 = undefined;
+        var want: [2 * 8]u8 = undefined;
+        const n: usize = @as(usize, 2) * f.bytes();
+        for ([_]Rgba16{ .{ 65535, 257, 0, 65535 }, .{ 257, 257 * 9, 257 * 200, 65535 } }, 0..) |c, x| {
+            put(f, got[0..n], x, c);
+            put(f, want[0..n], x, .{ c[0], c[1], c[2], 0 });
+        }
+        makeClear(f, got[0..n]);
+        try testing.expectEqualSlices(u8, want[0..n], got[0..n]);
+        if (!f.hasAlpha()) continue;
+        try testing.expect(!anyAlpha(f, got[0..n]));
+        // The last pixel's alone.
+        got[n - 1] = 1;
+        try testing.expect(anyAlpha(f, got[0..n]));
+    }
+    var wide = [_]u8{ 1, 2, 0, 0, 3, 4, 1, 0 };
+    try testing.expect(anyAlpha(.graya16, &wide));
+    makeOpaque(.graya16, &wide);
+    try testing.expectEqualSlices(u8, &.{ 1, 2, 255, 255, 3, 4, 255, 255 }, &wide);
 }
 
 test "BGRA is RGBA with blue first, straight and premultiplied, by every way a row is converted" {

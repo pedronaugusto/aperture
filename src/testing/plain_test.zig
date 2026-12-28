@@ -87,11 +87,24 @@ fn asRgba(gpa: std.mem.Allocator, image: aperture.View) ![]u8 {
     return pixels;
 }
 
+/// What `format` gives back of `want`, in 8-bit RGBA: a BMP takes alpha that is
+/// zero everywhere for none.
+fn expected(comptime format: type, gpa: std.mem.Allocator, want: []const u8) ![]const u8 {
+    if (format != aperture.bmp) return want;
+    var alpha: usize = 3;
+    while (alpha < want.len) : (alpha += 4) if (want[alpha] != 0) return want;
+    const all = try gpa.dupe(u8, want);
+    alpha = 3;
+    while (alpha < all.len) : (alpha += 4) all[alpha] = 255;
+    return all;
+}
+
 fn comesBack(_: void, case: *shakedown.Case) !void {
     var palette: [256][4]u8 = undefined;
     const image = try anyImage(case, &palette);
-    const want = try asRgba(case.gpa, image.view());
+    const given = try asRgba(case.gpa, image.view());
     inline for (formats) |format| {
+        const want = try expected(format, case.gpa, given);
         const file = try written(format, image.view());
         defer testing.allocator.free(file);
         var back = try decoded(format, testing.allocator, file, .rgba8);

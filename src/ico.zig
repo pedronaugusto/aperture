@@ -287,9 +287,7 @@ pub const Decoder = struct {
 fn anyAlpha(io: Io, image: Image.View) Io.Cancelable!bool {
     for (0..image.height.raw()) |y| {
         if (y % band_rows == 0) try io.checkCancel();
-        const row = image.row(y);
-        var i: usize = 3;
-        while (i < row.len) : (i += 4) if (row[i] != 0) return true;
+        if (pixel.anyAlpha(image.format, image.row(y))) return true;
     }
     return false;
 }

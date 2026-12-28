@@ -112,7 +112,9 @@ nothing.
 
 - **BMP** reads headers of 12 bytes (OS/2) to 124 (V5), 1 to 32 bits a pixel, any bit masks, and both run-length
   codings, a pixel they skip taking index 0. Samples a mask gives more than 8 bits are 16-bit ones. The fourth
-  byte of a 32-bit pixel is alpha only where a mask says so. JPEG and PNG inside a BMP, which only printers
+  byte of a 32-bit pixel is alpha only where a mask says so, and alpha that is zero in every pixel is none, the
+  image opaque: rows are given as opaque until one has alpha, which makes those before it clear, so nothing is
+  held twice. JPEG and PNG inside a BMP, which only printers
   take, are `Unsupported`. A V5 profile is neither read nor written: it lies after the pixels, which `info`
   comes before. Written: 24 bits for colour, 32 with masks for alpha, 8 with a palette for gray and `indexed8`.
 - **TGA** reads colour-mapped, true-colour and gray pixels of 8 to 32 bits, run-length coded or not, from any

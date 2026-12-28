@@ -119,6 +119,35 @@ test "colours of 16, 24 and 32 bits, by the usual masks or the file's own" {
     try expect(.{ .len = 52, .width = 1, .height = 1, .bits = 32, .compression = 3, .masks = .{ 0x3ff00000, 0xffc00, 0x3ff, 0 } }, "\x00\x00\xf8\x3f", .rgb16, &.{ 0xff, 0xff, 0x20, 0x80, 0, 0 });
 }
 
+test "alpha that is zero everywhere is none; any at all leaves every pixel its own" {
+    // One by 130, two bands of rows and a part, from the bottom, each pixel
+    // blue 1, green 2, red 3.
+    const h: Head = .{ .len = 56, .width = 1, .height = 130, .bits = 32, .compression = 3, .masks = .{ 0xff0000, 0xff00, 0xff, 0xff000000 } };
+    var stored: [130 * 4]u8 = undefined;
+    for (0..130) |y| stored[y * 4 ..][0..4].* = .{ 1, 2, 3, 0 };
+    const Case = struct { want: aperture.PixelFormat, whole: []const u8, clear: []const u8, half: []const u8 };
+    const cases = [_]Case{
+        .{ .want = .rgba8, .whole = &.{ 3, 2, 1, 255 }, .clear = &.{ 3, 2, 1, 0 }, .half = &.{ 3, 2, 1, 128 } },
+        .{ .want = .bgra8_premultiplied, .whole = &.{ 1, 2, 3, 255 }, .clear = &.{ 0, 0, 0, 0 }, .half = &.{ 1, 1, 2, 128 } },
+        .{ .want = .rgb8, .whole = &.{ 3, 2, 1 }, .clear = &.{ 3, 2, 1 }, .half = &.{ 3, 2, 1 } },
+    };
+    // No row with alpha, the last one stored, and the first.
+    for ([_]usize{ 130, 129, 0 }) |with| {
+        for (0..130) |y| stored[y * 4 + 3] = if (y == with) 128 else 0;
+        const file = try h.file(testing.allocator, &stored);
+        defer testing.allocator.free(file);
+        for (cases) |case| {
+            var r: std.Io.Reader = .fixed(file);
+            var image = try aperture.decode(testing.allocator, testing.io, &r, case.want, .{});
+            defer image.deinit();
+            for (0..130) |y| {
+                const want = if (with == 130) case.whole else if (y == with) case.half else case.clear;
+                try testing.expectEqualSlices(u8, want, image.view().row(129 - y));
+            }
+        }
+    }
+}
+
 test "run lengths of 8 bits and of 4, with moves and an early end; what no run gives is the first colour" {
     const eight: Head = .{ .width = 6, .height = 4, .bits = 8, .compression = 1, .more = four };
     // From the bottom: two of 1, three stored and a byte to make them even; a

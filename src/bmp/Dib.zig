@@ -31,6 +31,9 @@ height: Image.Dimension,
 /// Where the file has its size.
 at: u64,
 bottom_up: bool,
+/// A picture of an icon, whose mask stands in for alpha that is zero
+/// everywhere.
+is_icon: bool,
 /// 1, 2, 4, 8, 16, 24 or 32.
 bits: u8,
 coding: Coding = .plain,
@@ -111,6 +114,7 @@ fn bitmap(src: *Source, pixels: ?u64) plain.CodecError!Dib {
         .height = try plain.side(src, @abs(rows), base + 4),
         .at = base + 4,
         .bottom_up = height > 0,
+        .is_icon = pixels == null,
         .bits = switch (bits) {
             1, 2, 4, 8, 16, 24, 32 => @intCast(bits),
             // JPEG's and PNG's own, which `read` names; and 64, of GDI+.
@@ -242,6 +246,7 @@ pub fn header(d: *const Dib) plain.Header {
         .native = if (d.bits <= 8) .indexed8 else if (d.wide()) (if (d.alpha()) .rgba16 else .rgb16) else if (d.alpha()) .rgba8 else .rgb8,
         .at = d.at,
         .bottom_up = d.bottom_up,
+        .zero_alpha_is_none = d.alpha() and !d.is_icon,
         .stored = if (d.coding == .plain) rowBytes(d.width, d.bits) else 0,
         .colour = d.colour,
         .density = d.density,
