@@ -36,7 +36,7 @@ pub const Blend = enum(u8) {
 
 /// A frame's place on the canvas, within it. APNG's are never empty; a
 /// GIF's may be, where its frame lies past the canvas or has no pixels.
-pub const Rect = struct { x: u32, y: u32, width: u32, height: u32 };
+pub const Rect = Image.Rect;
 
 /// A frame's delay: `num / den` seconds, `den` never 0 (an APNG's of 0 is
 /// given as the 100 it stands for; a GIF's is in hundredths; a WebP's in

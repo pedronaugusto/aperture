@@ -18,6 +18,9 @@ pub const Image = @import("Image.zig");
 pub const View = Image.View;
 pub const Mutable = Image.Mutable;
 pub const Dimension = Image.Dimension;
+/// A rectangle of an image's pixels, as `View.crop` and a frame's place take it.
+pub const Rect = Image.Rect;
+pub const CropError = Image.CropError;
 pub const Diagnostic = @import("Diagnostic.zig");
 /// The canvas animation frames are composited onto.
 pub const Frames = @import("Frames.zig");

@@ -5,6 +5,11 @@ All notable changes to aperture are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `View.crop` and `Mutable.crop`: the part of an image in a rectangle (`Rect`), borrowed from the same pixels. A rectangle
+  that is empty or reaches past the image is `OutOfBounds`.
+
 ## [0.2.2] - 2026-12-27
 
 ### Changed

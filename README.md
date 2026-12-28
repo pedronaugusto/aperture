@@ -62,6 +62,13 @@ if (!std.mem.eql(u8, image.pixels, &pixels)) return error.RoundTrip;
 ```
 <!-- END GENERATED -->
 
+Take a part of it, a view of the same pixels that every call here takes as it takes a whole image:
+
+```zig
+const part = try image.view().crop(.{ .x = 1, .y = 0, .width = 2, .height = 2 });
+try aperture.png.encode(gpa, &file.writer, part, .{});
+```
+
 ## Design
 
 A decoder reads the header first (`Decoder.init`, then `info`): the dimensions, the native

@@ -29,4 +29,8 @@ pub fn main(init: std.process.Init) !void {
     defer image.deinit();
     if (!std.mem.eql(u8, image.pixels, &pixels)) return error.RoundTrip;
     // --- README:decode ---
+
+    // A part of the image, written alone.
+    const part = try image.view().crop(.{ .x = 1, .y = 0, .width = 2, .height = 2 });
+    try aperture.png.encode(gpa, &file.writer, part, .{});
 }
