@@ -187,6 +187,8 @@ test "what breaks the format's rules, or aperture does not read, is refused with
         .{ .head = .{ .width = 1, .height = 1, .bits = 8 }, .err = error.Invalid, .reason = .bmp_palette },
         .{ .head = .{ .width = 1, .height = 1, .bits = 24, .off = -1 }, .err = error.Invalid, .reason = .bmp_offset, .offset = 10 },
         .{ .head = .{ .width = 1, .height = 1, .bits = 24, .off = 5 }, .err = error.Truncated, .reason = .truncated, .offset = 54 },
+        // Pixels at byte 0xffffffff.
+        .{ .head = .{ .width = 1, .height = 1, .bits = 24, .off = -1 - 54 }, .err = error.Truncated, .reason = .truncated, .offset = 54 },
         // A run, pixels stored and a move, each one past the row.
         .{ .head = .{ .width = 2, .height = 1, .bits = 8, .compression = 1, .more = four }, .pixels = "\x03\x00", .err = error.Invalid, .reason = .pixel_data, .offset = 70 },
         .{ .head = .{ .width = 2, .height = 1, .bits = 8, .compression = 1, .more = four }, .pixels = "\x00\x03\x00\x00\x00\x00", .err = error.Invalid, .reason = .pixel_data, .offset = 70 },

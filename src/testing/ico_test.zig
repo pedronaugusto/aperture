@@ -47,6 +47,9 @@ const alphaless = header(1, 1, 32) ++ "\x01\x02\x03\x00" ++ "\x00\x00\x00\x00";
 /// One by one in 8 bits, its compression 1.
 const run_lengths = header(1, 1, 8)[0..16] ++ "\x01" ++ header(1, 1, 8)[17..];
 
+/// One by one in 24 bits, with 2^32 - 1 colours listed that are not there.
+const many_colours = header(1, 1, 24)[0..32] ++ "\xff\xff\xff\xff" ++ "\x00\x00\x00\x00" ++ "\x01\x02\x03\x00" ++ "\x00\x00\x00\x00";
+
 fn pngOf(gpa: std.mem.Allocator, image: aperture.View, options: aperture.png.EncodeOptions) ![]u8 {
     var file: std.Io.Writer.Allocating = .init(gpa);
     errdefer file.deinit();
@@ -166,11 +169,12 @@ test "a directory or a picture that breaks its rules is refused, placed from the
     }
 }
 
-test "a mask the picture needs and has not is Truncated, and run lengths are not an icon's" {
+test "a mask or colours the picture needs and has not are Truncated, and run lengths are not an icon's" {
     for ([_]struct { bytes: []const u8, err: aperture.DecodeError }{
         .{ .bytes = masked[0 .. masked.len - 5], .err = error.Truncated },
         .{ .bytes = alphaless[0..44], .err = error.Truncated },
         .{ .bytes = run_lengths, .err = error.Unsupported },
+        .{ .bytes = many_colours, .err = error.Truncated },
     }) |case| {
         const file = try icon(testing.allocator, &.{.{ .width = 1, .height = 1, .bits = 0, .bytes = case.bytes }});
         defer testing.allocator.free(file);
