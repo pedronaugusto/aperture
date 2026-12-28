@@ -134,6 +134,23 @@ test "the directory is listed, the best picture is the largest and then the deep
     try testing.expectEqualSlices(u8, &profile, d.info().icc.?);
 }
 
+test "a picture that is an animated PNG is its still" {
+    const moving = @embedFile("animated-red-blue.apng");
+    const file = try icon(testing.allocator, &.{.{ .width = 64, .height = 48, .bits = 32, .bytes = moving }});
+    defer testing.allocator.free(file);
+    var r: std.Io.Reader = .fixed(file);
+    var d: ico.Decoder = try .init(testing.allocator, &r, .{});
+    defer d.deinit();
+    try testing.expectEqual(@as(?u32, null), d.info().frames);
+    try testing.expectEqual(@as(?u32, null), d.info().loops);
+    var image = try d.decode(testing.io, .rgba8);
+    defer image.deinit();
+    r = .fixed(moving);
+    var still = try aperture.decode(testing.allocator, testing.io, &r, .rgba8, .{});
+    defer still.deinit();
+    try testing.expectEqualSlices(u8, still.pixels, image.pixels);
+}
+
 test "a directory or a picture that breaks its rules is refused, placed from the file's start" {
     const deep = try pngOf(testing.allocator, rgb_view, .{});
     defer testing.allocator.free(deep);

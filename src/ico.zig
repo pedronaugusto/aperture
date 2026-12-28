@@ -182,6 +182,9 @@ pub const Decoder = struct {
         d.budget.consume(room - header.decoder.budget.remaining()) catch aegis.assert.never("it had no more than what remained");
         d.about = header.decoder.info();
         d.about.format = .ico;
+        // An icon's picture is a still, whatever its PNG has after it.
+        d.about.frames = null;
+        d.about.loops = null;
         d.header = header;
     }
 
