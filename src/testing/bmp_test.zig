@@ -199,6 +199,26 @@ test "runs past a row's end are each read once, and end with the file" {
     try testing.expectEqual(@as(usize, 0), r.bufferedLen());
 }
 
+test "an image whose last row is full needs no mark of its end; one short of it is Truncated" {
+    const eight: Head = .{ .width = 3, .height = 2, .bits = 8, .compression = 1, .more = four };
+    const first = "\x03\x01\x00\x00";
+    // By a run, by pixels stored (three, and no byte to make them even), and by
+    // a move to the row's end.
+    try expectIndices(eight, first ++ "\x03\x02", &.{ 2, 2, 2, 1, 1, 1 });
+    try expectIndices(eight, first ++ "\x00\x03\x02\x03\x01", &.{ 2, 3, 1, 1, 1, 1 });
+    try expectIndices(eight, first ++ "\x01\x02\x00\x02\x02\x00", &.{ 2, 0, 0, 1, 1, 1 });
+    try expectIndices(.{ .width = 5, .height = 1, .bits = 4, .compression = 2, .more = four }, "\x00\x05\x12\x30\x10", &.{ 1, 2, 3, 0, 1 });
+    // A first row that is full is no end, nor a last one of two pixels.
+    for ([_][]const u8{ "\x03\x01", first, first ++ "\x02\x01", first ++ "\x02\x01\x00" }) |pixels| {
+        const file = try eight.file(testing.allocator, pixels);
+        defer testing.allocator.free(file);
+        var r: std.Io.Reader = .fixed(file);
+        var diagnostic: aperture.Diagnostic = .{};
+        try testing.expectError(error.Truncated, aperture.decode(testing.allocator, testing.io, &r, .rgb8, .{ .diagnostic = &diagnostic }));
+        try testing.expectEqual(@as(u64, file.len), diagnostic.offset.raw());
+    }
+}
+
 test "the density is to the metre, and a V4's or a V5's colour space and intent are handed on" {
     const Case = struct { head: Head, colour: aperture.Info.Colour };
     for ([_]Case{

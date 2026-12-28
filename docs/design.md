@@ -111,12 +111,13 @@ promised once. Rows stored bottom up are placed as they come. Their encoders wri
 nothing.
 
 - **BMP** reads headers of 12 bytes (OS/2) to 124 (V5), 1 to 32 bits a pixel, any bit masks, and both run-length
-  codings, a pixel they skip taking index 0 and a run's pixels past its row dropped. Samples a mask gives more
-  than 8 bits are 16-bit ones. The fourth byte of a 32-bit pixel is alpha only where a mask says so, and alpha
-  that is zero in every pixel is none, the image opaque: rows are given as opaque until one has alpha, which
-  makes those before it clear, so nothing is held twice. JPEG and PNG inside a BMP, which only printers take,
-  are `Unsupported`. A V5 profile is neither read nor written: it lies after the pixels, which `info` comes
-  before. Written: 24 bits for colour, 32 with masks for alpha, 8 with a palette for gray and `indexed8`.
+  codings, a pixel they skip taking index 0 and a run's pixels past its row dropped. A last row that is full
+  ends the image, with or without the mark of its end. Samples a mask gives more than 8 bits are 16-bit ones.
+  The fourth byte of a 32-bit pixel is alpha only where a mask says so, and alpha that is zero in every pixel is
+  none, the image opaque: rows are given as opaque until one has alpha, which makes those before it clear, so
+  nothing is held twice. JPEG and PNG inside a BMP, which only printers take, are `Unsupported`. A V5 profile is
+  neither read nor written: it lies after the pixels, which `info` comes before. Written: 24 bits for colour, 32
+  with masks for alpha, 8 with a palette for gray and `indexed8`.
 - **TGA** reads colour-mapped, true-colour and gray pixels of 8 to 32 bits, run-length coded or not, from any
   corner. The fourth byte of a 32-bit colour is its alpha even where the descriptor counts no such bits, as
   other decoders take it: files that have alpha and do not count it are common. A caller who knows the byte

@@ -43,8 +43,9 @@ colours: [256][4]u8 = @splat(.{ 0, 0, 0, 255 }),
 count: usize = 0,
 colour: Info.Colour = .{},
 density: ?Info.Density = null,
-/// Run-length coding: rows still to leave as they are, where the next one
+/// Run-length coding: the rows given, rows still to leave as they are, where the next one
 /// read starts, and whether the image's end was read.
+given: usize = 0,
 leave: usize = 0,
 start: usize = 0,
 ended: bool = false,
@@ -288,9 +289,12 @@ pub fn row(d: *Dib, src: *Source, stored: []u8, out: []u8) plain.RowError!void {
 /// then the row's end (0), the image's (1), a move right and up (2), or how many
 /// stored as they are. What no run gives is index 0. A run's pixels past the
 /// row's end are dropped, as files have them and other decoders drop them; more
-/// of them stored, or a move past it, is refused.
+/// of them stored, or a move past it, is refused. The last row, once full, ends
+/// the image: files leave out the mark that says so.
 fn runs(d: *Dib, src: *Source, out: []u8) plain.RowError!void {
     @memset(out, 0);
+    d.given += 1;
+    const last = d.given == d.height.raw();
     if (d.ended) return;
     if (d.leave > 0) {
         d.leave -= 1;
@@ -298,7 +302,7 @@ fn runs(d: *Dib, src: *Source, out: []u8) plain.RowError!void {
     }
     var x = d.start;
     d.start = 0;
-    while (true) {
+    while (!last or x < out.len) {
         const at = src.offset;
         const count = try src.byte();
         const what = try src.byte();
@@ -328,9 +332,10 @@ fn runs(d: *Dib, src: *Source, out: []u8) plain.RowError!void {
                 if (what > out.len - x) return src.fail(error.Invalid, .pixel_data, at);
                 const pixels = out[x..][0..what];
                 const bytes = if (d.coding == .rle8) @as(usize, what) else (@as(usize, what) + 1) / 2;
-                // Of 255 bytes at most, and one to make them even.
-                var held: [256]u8 = undefined;
-                try src.take(held[0 .. (bytes + 1) / 2 * 2]);
+                var held: [255]u8 = undefined;
+                try src.take(held[0..bytes]);
+                // One to make them even, which the file may end without.
+                if (bytes % 2 != 0) _ = try src.next();
                 for (pixels, 0..) |*o, i| o.* = if (d.coding == .rle8) held[i] else nibble(held[i / 2], i);
                 x += what;
             },
