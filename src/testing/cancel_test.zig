@@ -59,6 +59,16 @@ fn everyCancel(file: []const u8) !usize {
     return error.TestUnexpectedResult;
 }
 
+test "a plain format's decode is cancelable midway, once per 64 rows" {
+    // 130 rows: before the first, the 65th and the 129th.
+    const rows: [130 * 3]u8 = @splat(5);
+    const image: aperture.View = .{ .width = .literal(1), .height = .literal(130), .format = .rgb8, .stride = .fromRaw(3), .pixels = &rows };
+    var file: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer file.deinit();
+    try aperture.qoi.encode(&file.writer, image, .{});
+    try testing.expectEqual(@as(usize, 3), try everyCancel(file.written()));
+}
+
 test "every cancel point of each format's decode returns Canceled, with nothing it allocated kept" {
     const cases = [_]struct { corpus: []const u8, name: []const u8 }{
         // Adam7: the whole image inflated a band at a time, then its passes' rows.

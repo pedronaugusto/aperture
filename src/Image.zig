@@ -45,6 +45,15 @@ pub const View = struct {
         return v.pixels[start.raw()..][0..v.format.rowBytes(v.width.raw()).raw()];
     }
 
+    /// Whether a pixel may be other than opaque: the format has alpha, or an
+    /// entry of the palette does.
+    pub fn hasAlpha(v: View) bool {
+        if (v.format != .indexed8) return v.format.hasAlpha();
+        const palette = v.palette orelse aegis.assert.never("an indexed view carries its palette");
+        for (palette) |entry| if (entry[3] != 255) return true;
+        return false;
+    }
+
     /// The part of the image in `rect`, borrowed from the same pixels:
     /// nothing is copied.
     pub fn crop(v: View, rect: Rect) CropError!View {

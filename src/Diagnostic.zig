@@ -103,4 +103,8 @@ pub const Reason = enum {
     /// chunk past the RIFF chunk, VP8X flags libwebp does not define, or
     /// no frame.
     webp_animation,
+
+    // QOI.
+    /// Channels other than 3 or 4, or a colour space past 1.
+    qoi_header,
 };

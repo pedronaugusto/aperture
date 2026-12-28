@@ -4,7 +4,7 @@
 
 const std = @import("std");
 const testing = std.testing;
-const aperture = @import("aperture");
+const aperture = @import("../aperture.zig");
 const Density = aperture.Density;
 
 /// A profile of `len` bytes for pixels of `space`, as far as its header goes:

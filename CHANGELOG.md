@@ -7,6 +7,8 @@ All notable changes to aperture are documented here. The format follows
 
 ### Breaking
 
+- `Info.Format` and `Diagnostic.Reason` have members more, for the formats added: a `switch` over either that names every
+  member names these too.
 - `PixelFormat` has two members more, `bgra8` and `bgra8_premultiplied`: a `switch` over it that names every member names
   these too.
 - `png.EncodeError` and `jpeg.EncodeError` have two members more, `UnsupportedProfile` and `UnsupportedDensity`: a `switch`
@@ -15,6 +17,8 @@ All notable changes to aperture are documented here. The format follows
 
 ### Added
 
+- `qoi`: QOI read and written, allocating nothing but the image. `detect` and `decode` know it.
+- `View.hasAlpha`: whether a pixel may be other than opaque, by the format or by the palette.
 - `png.EncodeOptions` and `jpeg.EncodeOptions` take `icc` and `density`, as `Info` gives them: an ICC profile and the
   pixels to a length, written into the file. A profile that is not whole, or not for the pixels' colour space, is
   refused, as is a density the format has no field for.

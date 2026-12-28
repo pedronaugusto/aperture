@@ -1,7 +1,7 @@
 # aperture
 
 aperture: image codecs for Zig: PNG (with APNG), JPEG, GIF and WebP decoding, PNG and JPEG
-encoding, pixel conversion, scaling and palette quantization. Every decoder reads from a
+encoding, QOI both ways, pixel conversion, scaling and palette quantization. Every decoder reads from a
 std.Io.Reader, the header before any pixel, and holds every allocation and every
 unit of work to limits charged before they are spent, so an untrusted image can't buy unbounded
 memory or time. Built on warp (zlib and LZW) and aegis.
@@ -16,6 +16,9 @@ their alpha) to libwebp's pixels bit for bit, and its animations frame for frame
 WebPAnimDecoder composites them. JPEG encodes gray, 4:4:4 and 4:2:0 at any quality, with the
 standard Huffman tables, optimized ones or progressive scans, to libjpeg-turbo's files byte for
 byte.
+
+The plain formats go both ways, their encoders allocating nothing: QOI, chunk for chunk as its
+specification's own encoder writes it.
 
 ## Install
 
@@ -67,6 +70,12 @@ Take a part of it, a view of the same pixels that every call here takes as it ta
 ```zig
 const part = try image.view().crop(.{ .x = 1, .y = 0, .width = 2, .height = 2 });
 try aperture.png.encode(gpa, &file.writer, part, .{});
+```
+
+Write one in a plain format, straight to the writer:
+
+```zig
+try aperture.qoi.encode(&file.writer, image.view(), .{});
 ```
 
 Read what a file says of itself without decoding a pixel: its size, how it is to be turned, its

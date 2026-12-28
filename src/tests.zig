@@ -10,6 +10,8 @@ test {
     _ = @import("testing/jpeg_encode_test.zig");
     _ = @import("testing/webp_test.zig");
     _ = @import("testing/metadata_test.zig");
+    _ = @import("testing/plain_test.zig");
+    _ = @import("testing/qoi_test.zig");
     _ = @import("testing/properties_test.zig");
     _ = @import("testing/cancel_test.zig");
     _ = @import("testing/limits_test.zig");

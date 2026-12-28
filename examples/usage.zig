@@ -41,6 +41,9 @@ pub fn main(init: std.process.Init) !void {
     // Written again as a JPEG, with its own profile and density.
     try aperture.jpeg.encode(gpa, &file.writer, image.view(), .{ .icc = info.icc, .density = info.density });
 
+    // In a plain format, straight to the writer.
+    try aperture.qoi.encode(&file.writer, image.view(), .{});
+
     // A part of the image, written alone.
     const part = try image.view().crop(.{ .x = 1, .y = 0, .width = 2, .height = 2 });
     try aperture.png.encode(gpa, &file.writer, part, .{});

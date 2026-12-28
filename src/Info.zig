@@ -6,7 +6,7 @@ const Image = @import("Image.zig");
 const pixel = @import("pixel.zig");
 
 /// A format aperture decodes, as `detect` names it from a file's first bytes.
-pub const Format = enum { png, jpeg, gif, webp };
+pub const Format = enum { png, jpeg, gif, webp, qoi };
 
 /// EXIF orientation: how the stored pixels are turned and mirrored from
 /// the way the image is meant to be seen. aperture applies it only when

@@ -1,8 +1,8 @@
 //! aperture: image codecs. Decoders read from a `std.Io.Reader`, the
 //! header before any pixel, and charge every allocation and every unit of
-//! work to `Limits` before spending it. PNG both ways, JPEG both ways,
-//! GIF and WebP decoding; each a namespace lazy analysis drops when
-//! unused.
+//! work to `Limits` before spending it. PNG and JPEG both ways, GIF and
+//! WebP decoding, and the plain formats both ways; each a namespace lazy
+//! analysis drops when unused.
 
 const std = @import("std");
 const Io = std.Io;
@@ -35,6 +35,8 @@ pub const gif = @import("gif.zig");
 pub const jpeg = @import("jpeg.zig");
 /// WebP, decoded.
 pub const webp = @import("webp.zig");
+/// QOI, both ways.
+pub const qoi = @import("qoi.zig");
 
 const resize_ = @import("resize.zig");
 pub const ResizeOptions = resize_.Options;
@@ -58,6 +60,7 @@ pub fn detect(prefix: []const u8) ?Format {
     if (std.mem.startsWith(u8, prefix, "\xff\xd8\xff")) return .jpeg;
     if (std.mem.startsWith(u8, prefix, "GIF87a") or std.mem.startsWith(u8, prefix, "GIF89a")) return .gif;
     if (prefix.len >= 12 and std.mem.eql(u8, prefix[0..4], "RIFF") and std.mem.eql(u8, prefix[8..12], "WEBP")) return .webp;
+    if (std.mem.startsWith(u8, prefix, "qoif")) return .qoi;
     return null;
 }
 
@@ -70,7 +73,7 @@ pub const DecodeOptions = struct {
 
 /// What `decode` can fail with, whichever format the image is in.
 /// `DecodeOptions.diagnostic` says where the bytes were refused and why.
-pub const DecodeError = png.InitError || png.ReadError || gif.InitError || gif.ReadError || jpeg.InitError || jpeg.ReadError || webp.InitError || webp.ReadError;
+pub const DecodeError = png.InitError || png.ReadError || gif.InitError || gif.ReadError || jpeg.InitError || jpeg.ReadError || webp.InitError || webp.ReadError || qoi.InitError || qoi.ReadError;
 
 /// One-shot: the format from the first bytes, its header, then the whole
 /// image converted to `want`. `io` is checked for a cancel once per band of
@@ -88,23 +91,9 @@ pub fn decode(gpa: Allocator, io: Io, reader: *Io.Reader, want: PixelFormat, opt
         return error.Invalid;
     };
     switch (format) {
-        .png => {
-            var d = try png.Decoder.init(gpa, reader, .{ .limits = options.limits, .diagnostic = options.diagnostic });
-            defer d.deinit();
-            return d.decode(io, want);
-        },
-        .gif => {
-            var d = try gif.Decoder.init(gpa, reader, .{ .limits = options.limits, .diagnostic = options.diagnostic });
-            defer d.deinit();
-            return d.decode(io, want);
-        },
-        .jpeg => {
-            var d = try jpeg.Decoder.init(gpa, reader, .{ .limits = options.limits, .diagnostic = options.diagnostic });
-            defer d.deinit();
-            return d.decode(io, want);
-        },
-        .webp => {
-            var d = try webp.Decoder.init(gpa, reader, .{ .limits = options.limits, .diagnostic = options.diagnostic });
+        // Each format's namespace is named as the format is.
+        inline else => |f| {
+            var d: @field(@This(), @tagName(f)).Decoder = try .init(gpa, reader, .{ .limits = options.limits, .diagnostic = options.diagnostic });
             defer d.deinit();
             return d.decode(io, want);
         },
@@ -133,6 +122,9 @@ test {
     _ = gif;
     _ = jpeg;
     _ = webp;
+    _ = qoi;
+    _ = @import("Source.zig");
+    _ = @import("plain.zig");
     _ = Image;
     _ = Info;
     _ = resize_;
