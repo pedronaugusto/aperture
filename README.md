@@ -1,7 +1,7 @@
 # aperture
 
 aperture: image codecs for Zig: PNG (with APNG), JPEG, GIF and WebP decoding, PNG and JPEG
-encoding, QOI both ways, pixel conversion, scaling and palette quantization. Every decoder reads from a
+encoding, QOI and PNM both ways, pixel conversion, scaling and palette quantization. Every decoder reads from a
 std.Io.Reader, the header before any pixel, and holds every allocation and every
 unit of work to limits charged before they are spent, so an untrusted image can't buy unbounded
 memory or time. Built on warp (zlib and LZW) and aegis.
@@ -18,7 +18,8 @@ standard Huffman tables, optimized ones or progressive scans, to libjpeg-turbo's
 byte.
 
 The plain formats go both ways, their encoders allocating nothing: QOI, chunk for chunk as its
-specification's own encoder writes it.
+specification's own encoder writes it, and Netpbm's PBM, PGM, PPM and PAM, with samples of any
+maximum read.
 
 ## Install
 

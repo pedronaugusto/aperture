@@ -17,6 +17,8 @@ All notable changes to aperture are documented here. The format follows
 
 ### Added
 
+- `pnm`: PBM, PGM, PPM and PAM (P1 to P7) read, and written as the plainest that holds the image, 16-bit samples whole.
+  `detect` and `decode` know them.
 - `qoi`: QOI read and written, allocating nothing but the image. `detect` and `decode` know it.
 - `View.hasAlpha`: whether a pixel may be other than opaque, by the format or by the palette.
 - `png.EncodeOptions` and `jpeg.EncodeOptions` take `icc` and `density`, as `Info` gives them: an ICC profile and the

@@ -107,4 +107,13 @@ pub const Reason = enum {
     // QOI.
     /// Channels other than 3 or 4, or a colour space past 1.
     qoi_header,
+
+    // PNM.
+    /// A width, a height or a maximum that is no number, a maximum of none or
+    /// past 65535, or a PAM's line that names no field, one named before, or
+    /// is longer than any needs.
+    pnm_header,
+    /// A PAM's tuple type aperture does not know (Unsupported), or one whose
+    /// samples are not as many as its depth (Invalid).
+    pnm_tuple,
 };

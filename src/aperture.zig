@@ -37,6 +37,8 @@ pub const jpeg = @import("jpeg.zig");
 pub const webp = @import("webp.zig");
 /// QOI, both ways.
 pub const qoi = @import("qoi.zig");
+/// PBM, PGM, PPM and PAM, both ways.
+pub const pnm = @import("pnm.zig");
 
 const resize_ = @import("resize.zig");
 pub const ResizeOptions = resize_.Options;
@@ -61,7 +63,21 @@ pub fn detect(prefix: []const u8) ?Format {
     if (std.mem.startsWith(u8, prefix, "GIF87a") or std.mem.startsWith(u8, prefix, "GIF89a")) return .gif;
     if (prefix.len >= 12 and std.mem.eql(u8, prefix[0..4], "RIFF") and std.mem.eql(u8, prefix[8..12], "WEBP")) return .webp;
     if (std.mem.startsWith(u8, prefix, "qoif")) return .qoi;
+    if (isPnm(prefix)) return .pnm;
     return null;
+}
+
+/// Netpbm's two characters are too few to go by: what its headers have after
+/// them is asked for too, white space and then a number or a comment, or a
+/// PAM's line end.
+fn isPnm(prefix: []const u8) bool {
+    if (prefix.len < 4 or prefix[0] != 'P') return false;
+    const space = std.ascii.isWhitespace;
+    return switch (prefix[1]) {
+        '1'...'6' => space(prefix[2]) and (space(prefix[3]) or std.ascii.isDigit(prefix[3]) or prefix[3] == '#'),
+        '7' => prefix[2] == '\n',
+        else => false,
+    };
 }
 
 /// What `decode` may spend on an image, and where it says why it refused
@@ -73,7 +89,7 @@ pub const DecodeOptions = struct {
 
 /// What `decode` can fail with, whichever format the image is in.
 /// `DecodeOptions.diagnostic` says where the bytes were refused and why.
-pub const DecodeError = png.InitError || png.ReadError || gif.InitError || gif.ReadError || jpeg.InitError || jpeg.ReadError || webp.InitError || webp.ReadError || qoi.InitError || qoi.ReadError;
+pub const DecodeError = png.InitError || png.ReadError || gif.InitError || gif.ReadError || jpeg.InitError || jpeg.ReadError || webp.InitError || webp.ReadError || qoi.InitError || qoi.ReadError || pnm.InitError || pnm.ReadError;
 
 /// One-shot: the format from the first bytes, its header, then the whole
 /// image converted to `want`. `io` is checked for a cancel once per band of
@@ -123,6 +139,7 @@ test {
     _ = jpeg;
     _ = webp;
     _ = qoi;
+    _ = pnm;
     _ = @import("Source.zig");
     _ = @import("plain.zig");
     _ = Image;

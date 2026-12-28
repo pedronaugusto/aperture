@@ -10,7 +10,7 @@ const aperture = @import("../aperture.zig");
 const PixelFormat = aperture.PixelFormat;
 
 /// The namespaces under test.
-const formats = [_]type{aperture.qoi};
+const formats = [_]type{ aperture.qoi, aperture.pnm };
 
 /// `image` as a file in `format`, by its defaults.
 fn written(comptime format: type, image: aperture.View) ![]u8 {
