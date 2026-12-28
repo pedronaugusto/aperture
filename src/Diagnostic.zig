@@ -116,4 +116,18 @@ pub const Reason = enum {
     /// A PAM's tuple type aperture does not know (Unsupported), or one whose
     /// samples are not as many as its depth (Invalid).
     pnm_tuple,
+
+    // TGA.
+    /// A colour map type past 1 (Invalid), or rows stored interleaved
+    /// (Unsupported).
+    tga_header,
+    /// An image type TGA does not define (Invalid), or one of no image or of a
+    /// coding only version 1 named (Unsupported).
+    tga_type,
+    /// Unsupported: bits a pixel other than 8 for a mapped image; 15, 16, 24 or
+    /// 32 for a true-colour one; 8, or 16 with alpha, for a gray one.
+    tga_depth,
+    /// A mapped image without a colour map, or a map whose entries are not of
+    /// 15, 16, 24 or 32 bits.
+    tga_map,
 };

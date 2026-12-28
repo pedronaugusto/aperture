@@ -44,6 +44,14 @@ pub fn main(init: std.process.Init) !void {
     // In a plain format, straight to the writer.
     try aperture.qoi.encode(&file.writer, image.view(), .{});
 
+    // A TGA is read by name.
+    var textures: std.Io.Writer.Allocating = .init(gpa);
+    defer textures.deinit();
+    try aperture.tga.encode(&textures.writer, image.view(), .{});
+    reader = .fixed(textures.written());
+    var texture = try aperture.decode(gpa, io, &reader, .bgra8, .{ .format = .tga });
+    defer texture.deinit();
+
     // A part of the image, written alone.
     const part = try image.view().crop(.{ .x = 1, .y = 0, .width = 2, .height = 2 });
     try aperture.png.encode(gpa, &file.writer, part, .{});

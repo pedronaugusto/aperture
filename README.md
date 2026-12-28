@@ -1,8 +1,8 @@
 # aperture
 
 aperture: image codecs for Zig: PNG (with APNG), JPEG, GIF and WebP decoding, PNG and JPEG
-encoding, QOI and PNM both ways, pixel conversion, scaling and palette quantization. Every decoder reads from a
-std.Io.Reader, the header before any pixel, and holds every allocation and every
+encoding, TGA, QOI and PNM both ways, pixel conversion, scaling and palette quantization. Every
+decoder reads from a std.Io.Reader, the header before any pixel, and holds every allocation and every
 unit of work to limits charged before they are spent, so an untrusted image can't buy unbounded
 memory or time. Built on warp (zlib and LZW) and aegis.
 
@@ -18,8 +18,8 @@ standard Huffman tables, optimized ones or progressive scans, to libjpeg-turbo's
 byte.
 
 The plain formats go both ways, their encoders allocating nothing: QOI, chunk for chunk as its
-specification's own encoder writes it, and Netpbm's PBM, PGM, PPM and PAM, with samples of any
-maximum read.
+specification's own encoder writes it; Netpbm's PBM, PGM, PPM and PAM, with samples of any
+maximum read; and TGA, colour-mapped, true-colour or gray, run-length coded or not.
 
 ## Install
 
@@ -77,6 +77,13 @@ Write one in a plain format, straight to the writer:
 
 ```zig
 try aperture.qoi.encode(&file.writer, image.view(), .{});
+```
+
+`decode` tells a format by a file's first bytes, which say nothing of a TGA. Name it, where the
+file's own name does:
+
+```zig
+var texture = try aperture.decode(gpa, io, &reader, .bgra8, .{ .format = .tga });
 ```
 
 Read what a file says of itself without decoding a pixel: its size, how it is to be turned, its

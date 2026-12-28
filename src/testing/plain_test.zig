@@ -10,7 +10,12 @@ const aperture = @import("../aperture.zig");
 const PixelFormat = aperture.PixelFormat;
 
 /// The namespaces under test.
-const formats = [_]type{ aperture.qoi, aperture.pnm };
+const formats = [_]type{ aperture.qoi, aperture.pnm, aperture.tga };
+
+/// What a file holds after its pixels, which a decoder does not read.
+fn after(comptime format: type) usize {
+    return if (format == aperture.tga) 26 else 0;
+}
 
 /// `image` as a file in `format`, by its defaults.
 fn written(comptime format: type, image: aperture.View) ![]u8 {
@@ -100,9 +105,8 @@ fn comesBack(_: void, case: *shakedown.Case) !void {
         defer own.deinit();
         const again = try asRgba(case.gpa, own.view());
         try testing.expectEqualSlices(u8, want, again);
-        if (aperture.detect(file)) |found| try testing.expectEqual(d.info().format, found);
-        // The input's end is the file's.
-        try testing.expectEqual(@as(usize, 0), r.bufferedLen());
+        if (format != aperture.tga) try testing.expectEqual(@as(?aperture.Format, d.info().format), aperture.detect(file));
+        try testing.expectEqual(after(format), r.bufferedLen());
     }
 }
 
@@ -154,7 +158,7 @@ test "a part of a file is Truncated, and leaves nothing allocated" {
     inline for (formats) |format| {
         const file = try written(format, sample_view);
         defer testing.allocator.free(file);
-        for (0..file.len) |n| {
+        for (0..file.len - after(format)) |n| {
             var back = decoded(format, testing.allocator, file[0..n], .rgb8) catch |err| {
                 try testing.expectEqual(error.Truncated, err);
                 continue;

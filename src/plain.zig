@@ -136,6 +136,19 @@ pub fn read(comptime Codec: type, gpa: Allocator, io: Io, budget: *aegis.bounded
     return image;
 }
 
+/// An `indexed8` image's colours for a file that lists them, in `all`: its
+/// palette, as far as an index reaches, and opaque black for every index its
+/// pixels have past it, as one reads. At least one.
+pub fn colours(image: Image.View, all: *[256][4]u8) []const [4]u8 {
+    const palette = image.palette orelse aegis.assert.never("an indexed view carries its palette");
+    const given = @min(palette.len, all.len);
+    all.* = @splat(.{ 0, 0, 0, 255 });
+    @memcpy(all[0..given], palette[0..given]);
+    var count: usize = @max(given, 1);
+    for (0..image.height.raw()) |y| count = @max(count, @as(usize, std.mem.max(u8, image.row(y))) + 1);
+    return all[0..count];
+}
+
 /// The decoder of `Codec`'s format.
 pub fn Decoder(comptime Codec: type) type {
     return struct {

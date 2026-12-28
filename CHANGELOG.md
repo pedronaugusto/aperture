@@ -17,6 +17,9 @@ All notable changes to aperture are documented here. The format follows
 
 ### Added
 
+- `tga`: TGA read, colour-mapped, true-colour and gray, run-length coded or not and from any corner, and written.
+  `tga.signed` tells a whole file of version 2 by its end. `DecodeOptions.format` names a file's format to `decode`, the
+  one way it reads a TGA: `detect` never claims one, as nothing at its start tells it.
 - `pnm`: PBM, PGM, PPM and PAM (P1 to P7) read, and written as the plainest that holds the image, 16-bit samples whole.
   `detect` and `decode` know them.
 - `qoi`: QOI read and written, allocating nothing but the image. `detect` and `decode` know it.

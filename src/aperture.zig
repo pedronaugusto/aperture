@@ -39,6 +39,8 @@ pub const webp = @import("webp.zig");
 pub const qoi = @import("qoi.zig");
 /// PBM, PGM, PPM and PAM, both ways.
 pub const pnm = @import("pnm.zig");
+/// TGA, both ways.
+pub const tga = @import("tga.zig");
 
 const resize_ = @import("resize.zig");
 pub const ResizeOptions = resize_.Options;
@@ -56,7 +58,8 @@ pub const QuantizeError = quantize_.Error;
 pub const quantize = quantize_.quantize;
 
 /// The format `prefix` (a file's first 12 bytes or more) starts as, if
-/// aperture knows it.
+/// aperture knows it. Never `tga`: its first bytes are lengths and small
+/// numbers that many another file begins with, and it has no other sign there.
 pub fn detect(prefix: []const u8) ?Format {
     if (std.mem.startsWith(u8, prefix, "\x89PNG\r\n\x1a\n")) return .png;
     if (std.mem.startsWith(u8, prefix, "\xff\xd8\xff")) return .jpeg;
@@ -83,28 +86,34 @@ fn isPnm(prefix: []const u8) bool {
 /// What `decode` may spend on an image, and where it says why it refused
 /// one.
 pub const DecodeOptions = struct {
+    /// The format, where the caller knows it, as from a file's name: the only
+    /// way to a TGA. Null, it is told from the first bytes.
+    format: ?Format = null,
     limits: Limits = .{},
     diagnostic: ?*Diagnostic = null,
 };
 
 /// What `decode` can fail with, whichever format the image is in.
 /// `DecodeOptions.diagnostic` says where the bytes were refused and why.
-pub const DecodeError = png.InitError || png.ReadError || gif.InitError || gif.ReadError || jpeg.InitError || jpeg.ReadError || webp.InitError || webp.ReadError || qoi.InitError || qoi.ReadError || pnm.InitError || pnm.ReadError;
+pub const DecodeError = png.InitError || png.ReadError || gif.InitError || gif.ReadError || jpeg.InitError || jpeg.ReadError || webp.InitError || webp.ReadError || qoi.InitError || qoi.ReadError || pnm.InitError || pnm.ReadError || tga.InitError || tga.ReadError;
 
-/// One-shot: the format from the first bytes, its header, then the whole
-/// image converted to `want`. `io` is checked for a cancel once per band of
-/// the image's rows (`error.Canceled`). The first bytes are peeked, so
+/// One-shot: the format from the first bytes, or as `options` names it, its
+/// header, then the whole image converted to `want`. `io` is checked for a
+/// cancel once per band of the image's rows (`error.Canceled`). The first
+/// bytes are peeked where the format is not named, so then
 /// `reader`'s buffer holds at least 12, unless it is the whole input
 /// (`Reader.fixed`), which may be shorter; a format's own `Decoder` needs
 /// a buffer of at least a byte.
 pub fn decode(gpa: Allocator, io: Io, reader: *Io.Reader, want: PixelFormat, options: DecodeOptions) DecodeError!Image {
-    const prefix = reader.peek(12) catch |err| switch (err) {
-        error.EndOfStream => reader.buffered(),
-        error.ReadFailed => return error.ReadFailed,
-    };
-    const format = detect(prefix) orelse {
-        if (options.diagnostic) |d| d.* = .{ .offset = .fromRaw(0), .reason = .signature };
-        return error.Invalid;
+    const format = options.format orelse found: {
+        const prefix = reader.peek(12) catch |err| switch (err) {
+            error.EndOfStream => reader.buffered(),
+            error.ReadFailed => return error.ReadFailed,
+        };
+        break :found detect(prefix) orelse {
+            if (options.diagnostic) |d| d.* = .{ .offset = .fromRaw(0), .reason = .signature };
+            return error.Invalid;
+        };
     };
     switch (format) {
         // Each format's namespace is named as the format is.
@@ -140,6 +149,7 @@ test {
     _ = webp;
     _ = qoi;
     _ = pnm;
+    _ = tga;
     _ = @import("Source.zig");
     _ = @import("plain.zig");
     _ = Image;
