@@ -149,7 +149,9 @@ pub fn put(format: PixelFormat, row: []u8, x: usize, v: Rgba16) void {
 
 /// The first `width` pixels of `src`, a row in `from` (with `palette` for
 /// `indexed8`), into `dst` in `to`: each as `put` writes what `get` reads.
-pub fn convertRow(to: PixelFormat, dst: []u8, from: PixelFormat, src: []const u8, width: usize, palette: ?[]const [4]u8) void {
+/// Inline, so that a format known where it is called is known in the loop,
+/// and no pixel asks for it.
+pub inline fn convertRow(to: PixelFormat, dst: []u8, from: PixelFormat, src: []const u8, width: usize, palette: ?[]const [4]u8) void {
     if (to == from) {
         const n = width * to.bytes();
         @memcpy(dst[0..n], src[0..n]);
