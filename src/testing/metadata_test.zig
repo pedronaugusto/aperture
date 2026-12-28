@@ -5,6 +5,8 @@
 const std = @import("std");
 const testing = std.testing;
 const aperture = @import("../aperture.zig");
+const shakedown = @import("shakedown");
+const exif = @import("../exif.zig");
 const Density = aperture.Density;
 
 /// A profile of `len` bytes for pixels of `space`, as far as its header goes:
@@ -197,4 +199,34 @@ fn writeOnce(gpa: std.mem.Allocator, profile: []const u8) !void {
     defer e.deinit();
     try e.writeRows(image.pixels, image.stride);
     _ = try e.finish();
+}
+
+test "an EXIF block of any bytes says something or nothing" {
+    try shakedown.check(testing.allocator, {}, struct {
+        fn run(_: void, case: *shakedown.Case) !void {
+            const gen = shakedown.gen;
+            // Any bytes, but for a directory at 8, or anywhere, whose first
+            // three entries are of tags that are read, their types and counts
+            // right.
+            var block: [80]u8 = undefined;
+            for (&block) |*b| b.* = gen.int(case.source, u8);
+            const endian: std.lang.Endian = if (gen.boolean(case.source)) .little else .big;
+            block[0..2].* = if (endian == .little) "II".* else "MM".*;
+            std.mem.writeInt(u16, block[2..4], 42, endian);
+            std.mem.writeInt(u32, block[4..8], if (gen.boolean(case.source)) 8 else gen.int(case.source, u32), endian);
+            std.mem.writeInt(u16, block[8..10], gen.intRange(case.source, u16, 0, 8), endian);
+            for ([_]u16{ 0x0112, 0x011A, 0x011B }, 0..) |tag, i| {
+                const entry = block[10 + i * 12 ..][0..12];
+                std.mem.writeInt(u16, entry[0..2], tag, endian);
+                std.mem.writeInt(u16, entry[2..4], if (tag == 0x0112) 3 else 5, endian);
+                std.mem.writeInt(u32, entry[4..8], 1, endian);
+                // Where a rational lies: about the block's end, or anywhere.
+                if (tag != 0x0112 and gen.boolean(case.source)) std.mem.writeInt(u32, entry[8..12], gen.intRange(case.source, u32, 0, 90), endian);
+            }
+            const given = block[0..gen.intRange(case.source, usize, 0, block.len)];
+            // An offset or a count followed past the block would stop here.
+            _ = exif.orientation(given);
+            _ = exif.densityBeside(null, given);
+        }
+    }.run, .{ .cases = 1000, .seed = 0xe41f });
 }
