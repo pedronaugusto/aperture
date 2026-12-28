@@ -19,6 +19,7 @@ work: aegis.units.Count(Pixel, u64) = .fromRaw(1 << 32),
 /// is given back once it is composited, and an image `decode` gives once it
 /// is the caller's.
 memory: aegis.units.Bytes(usize) = .literal("1GiB"),
+/// An animation's frames, or an ICO's pictures.
 frames: aegis.units.Count(Frame, u32) = .fromRaw(1 << 16),
 /// JPEG scans; encoders write about ten for a progressive file, at most one
 /// a component for a sequential one.

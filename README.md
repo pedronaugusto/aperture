@@ -1,7 +1,7 @@
 # aperture
 
 aperture: image codecs for Zig: PNG (with APNG), JPEG, GIF and WebP decoding, PNG and JPEG
-encoding, BMP, TGA, QOI and PNM both ways, pixel conversion, scaling and palette quantization.
+encoding, BMP, ICO, TGA, QOI and PNM both ways, pixel conversion, scaling and palette quantization.
 Every decoder reads from a std.Io.Reader, the header before any pixel, and holds every allocation
 and every unit of work to limits charged before they are spent, so an untrusted image can't buy unbounded
 memory or time. Built on warp (zlib and LZW) and aegis.
@@ -20,7 +20,8 @@ byte.
 The plain formats go both ways, their encoders allocating nothing: QOI, chunk for chunk as its
 specification's own encoder writes it; Netpbm's PBM, PGM, PPM and PAM, with samples of any
 maximum read; TGA, colour-mapped, true-colour or gray, run-length coded or not; and BMP, of any
-of its headers and depths, with bit masks and run-length coding read.
+of its headers and depths, with bit masks and run-length coding read. ICO lists its pictures and
+decodes any of them, PNG or bitmap with its mask, and is written of as many as are given.
 
 ## Install
 
@@ -85,6 +86,22 @@ file's own name does:
 
 ```zig
 var texture = try aperture.decode(gpa, io, &reader, .bgra8, .{ .format = .tga });
+```
+
+An icon holds several pictures. `decode` gives the largest, and its own decoder any:
+
+```zig
+var icons: std.Io.Writer.Allocating = .init(gpa);
+defer icons.deinit();
+try aperture.ico.encode(gpa, &icons.writer, &.{ view, part });
+reader = .fixed(icons.written());
+var icon: aperture.ico.Decoder = try .init(gpa, &reader, .{});
+defer icon.deinit();
+for (icon.pictures, 0..) |picture, i| {
+    if (!picture.width.eql(.literal(2))) continue;
+    var small = try icon.decodePicture(io, i, .bgra8_premultiplied);
+    defer small.deinit();
+}
 ```
 
 Read what a file says of itself without decoding a pixel: its size, how it is to be turned, its

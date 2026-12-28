@@ -17,6 +17,8 @@ All notable changes to aperture are documented here. The format follows
 
 ### Added
 
+- `ico`: ICO read, its pictures listed and any of them decoded, PNG or bitmap with a mask, and written, each picture a
+  PNG. `detect` knows it, and `decode` gives its largest picture. `Limits.frames` holds how many a file may have.
 - `bmp`: BMP read, of every header from OS/2's to V5's, 1 to 32 bits a pixel, any bit masks and both run-length codings,
   and written, with alpha where the image has it. `detect` and `decode` know it.
 - `tga`: TGA read, colour-mapped, true-colour and gray, run-length coded or not and from any corner, and written.

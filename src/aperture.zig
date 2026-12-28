@@ -37,6 +37,8 @@ pub const jpeg = @import("jpeg.zig");
 pub const webp = @import("webp.zig");
 /// BMP, both ways.
 pub const bmp = @import("bmp.zig");
+/// ICO, both ways: icons of several pictures.
+pub const ico = @import("ico.zig");
 /// QOI, both ways.
 pub const qoi = @import("qoi.zig");
 /// PBM, PGM, PPM and PAM, both ways.
@@ -69,6 +71,8 @@ pub fn detect(prefix: []const u8) ?Format {
     if (prefix.len >= 12 and std.mem.eql(u8, prefix[0..4], "RIFF") and std.mem.eql(u8, prefix[8..12], "WEBP")) return .webp;
     if (std.mem.startsWith(u8, prefix, "qoif")) return .qoi;
     if (isPnm(prefix)) return .pnm;
+    // An icon's type, with a picture in it.
+    if (prefix.len >= 6 and std.mem.eql(u8, prefix[0..4], "\x00\x00\x01\x00") and !std.mem.eql(u8, prefix[4..6], "\x00\x00")) return .ico;
     // Two letters are too few to go by: the four bytes after the file's length
     // are to be zero.
     if (prefix.len >= 10 and std.mem.eql(u8, prefix[0..2], "BM") and std.mem.eql(u8, prefix[6..10], &.{ 0, 0, 0, 0 })) return .bmp;
@@ -100,10 +104,10 @@ pub const DecodeOptions = struct {
 
 /// What `decode` can fail with, whichever format the image is in.
 /// `DecodeOptions.diagnostic` says where the bytes were refused and why.
-pub const DecodeError = png.InitError || png.ReadError || gif.InitError || gif.ReadError || jpeg.InitError || jpeg.ReadError || webp.InitError || webp.ReadError || qoi.InitError || qoi.ReadError || pnm.InitError || pnm.ReadError || tga.InitError || tga.ReadError || bmp.InitError || bmp.ReadError;
+pub const DecodeError = png.InitError || png.ReadError || gif.InitError || gif.ReadError || jpeg.InitError || jpeg.ReadError || webp.InitError || webp.ReadError || qoi.InitError || qoi.ReadError || pnm.InitError || pnm.ReadError || tga.InitError || tga.ReadError || bmp.InitError || bmp.ReadError || ico.InitError || ico.ReadError;
 
 /// One-shot: the format from the first bytes, or as `options` names it, its
-/// header, then the whole image converted to `want`. `io` is checked for a
+/// header, then the whole image (an icon's largest) converted to `want`. `io` is checked for a
 /// cancel once per band of the image's rows (`error.Canceled`). The first
 /// bytes are peeked where the format is not named, so then
 /// `reader`'s buffer holds at least 12, unless it is the whole input
@@ -156,6 +160,7 @@ test {
     _ = pnm;
     _ = tga;
     _ = bmp;
+    _ = ico;
     _ = @import("Source.zig");
     _ = @import("plain.zig");
     _ = Image;

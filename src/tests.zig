@@ -15,6 +15,7 @@ test {
     _ = @import("testing/pnm_test.zig");
     _ = @import("testing/tga_test.zig");
     _ = @import("testing/bmp_test.zig");
+    _ = @import("testing/ico_test.zig");
     _ = @import("testing/properties_test.zig");
     _ = @import("testing/cancel_test.zig");
     _ = @import("testing/limits_test.zig");

@@ -55,4 +55,17 @@ pub fn main(init: std.process.Init) !void {
     // A part of the image, written alone.
     const part = try image.view().crop(.{ .x = 1, .y = 0, .width = 2, .height = 2 });
     try aperture.png.encode(gpa, &file.writer, part, .{});
+
+    // Both as an icon, and the small one of it.
+    var icons: std.Io.Writer.Allocating = .init(gpa);
+    defer icons.deinit();
+    try aperture.ico.encode(gpa, &icons.writer, &.{ view, part });
+    reader = .fixed(icons.written());
+    var icon: aperture.ico.Decoder = try .init(gpa, &reader, .{});
+    defer icon.deinit();
+    for (icon.pictures, 0..) |picture, i| {
+        if (!picture.width.eql(.literal(2))) continue;
+        var small = try icon.decodePicture(io, i, .bgra8_premultiplied);
+        defer small.deinit();
+    }
 }

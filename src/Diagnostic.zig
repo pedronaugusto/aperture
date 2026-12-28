@@ -3,7 +3,7 @@
 const aegis = @import("aegis");
 
 /// The byte of the input at which the refused structure starts: a chunk, a
-/// marker, a frame's header.
+/// marker, a frame's header, a field.
 offset: aegis.units.Bytes(u64) = .fromRaw(0),
 reason: Reason = .truncated,
 
@@ -148,4 +148,9 @@ pub const Reason = enum {
     bmp_palette,
     /// The pixels said to start before the headers end.
     bmp_offset,
+
+    // ICO.
+    /// A directory of no picture, or an entry of no bytes or of bytes that
+    /// start inside the directory.
+    ico_directory,
 };
