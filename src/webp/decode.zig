@@ -27,6 +27,7 @@ const Info = @import("../Info.zig");
 const Limits = @import("../Limits.zig");
 const Diagnostic = @import("../Diagnostic.zig");
 const Frames = @import("../Frames.zig");
+const exif = @import("../exif.zig");
 const vp8l = @import("vp8l.zig");
 const vp8 = @import("vp8.zig");
 const alpha = @import("alpha.zig");
@@ -131,6 +132,9 @@ pub const Decoder = struct {
     }
 
     pub fn info(d: *const Decoder) Info {
+        const block = if (d.animation) |a| a.demuxed.exif else d.still.?.exif;
+        const orientation: Info.Orientation = if (block) |b| exif.orientation(b) orelse .normal else .normal;
+        const density = exif.densityBeside(null, block);
         if (d.animation) |a| return .{
             .format = .webp,
             .width = d.width,
@@ -138,8 +142,10 @@ pub const Decoder = struct {
             .native = .rgba8,
             .frames = @intCast(a.demuxed.frames.len),
             .loops = a.demuxed.loops,
-            .orientation = if (a.demuxed.exif) |e| container.orientation(e) else .normal,
+            .orientation = orientation,
             .icc = a.demuxed.icc,
+            .density = density,
+            .exif = block,
         };
         const c = d.still.?;
         return .{
@@ -147,8 +153,10 @@ pub const Decoder = struct {
             .width = d.width,
             .height = d.height,
             .native = .rgba8,
-            .orientation = c.orientation,
+            .orientation = orientation,
             .icc = c.icc,
+            .density = density,
+            .exif = block,
         };
     }
 

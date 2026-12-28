@@ -132,7 +132,11 @@ pub const Decoder = struct {
     palette: ?[][4]u8 = null,
     key: Key = .none,
     icc: ?[]u8 = null,
-    orientation: Info.Orientation = .normal,
+    /// Private: the first eXIf chunk's block, and what the chunks beside it
+    /// say of the samples and of their density.
+    exif: ?[]u8 = null,
+    colour: Info.Colour = .{},
+    density: ?Info.Density = null,
     /// Private: the first IDAT's header, read at `init`, and where it starts.
     first_idat: chunks.Header,
     first_idat_start: u64 = 0,
@@ -203,15 +207,7 @@ pub const Decoder = struct {
             } else if (chunks.is(c.type, "iCCP")) {
                 try d.readProfile(c);
             } else if (chunks.is(c.type, "eXIf")) {
-                // Its orientation, read within the metadata limit; the rest
-                // is the caller's to read elsewhere.
-                if (aegis.units.Bytes(u32).fromRaw(c.len).compare(d.options.limits.metadata) == .gt) return d.chunk.fail(error.TooLarge, .limit, d.chunk.chunkStart());
-                try d.charge(c.len);
-                const block = try d.gpa.alloc(u8, c.len);
-                defer d.gpa.free(block);
-                try d.chunk.data(block);
-                try d.chunk.end();
-                d.orientation = exif.orientation(block) orelse .normal;
+                try d.readExif(c);
             } else if (chunks.is(c.type, "acTL")) {
                 if (c.len != 8 or d.anim != null) return d.chunk.fail(error.Invalid, .png_chunk_length, d.chunk.chunkStart());
                 var b: [8]u8 = undefined;
@@ -231,11 +227,57 @@ pub const Decoder = struct {
                 return d.chunk.fail(error.Invalid, .png_chunk_order, d.chunk.chunkStart());
             } else if (chunks.critical(c.type)) {
                 return d.chunk.fail(error.Unsupported, .png_unknown_critical, d.chunk.chunkStart());
-            } else {
-                try d.chunk.end();
-            }
+            } else try d.readAncillary(c);
         }
         return d;
+    }
+
+    /// eXIf: the block, kept for `info` within the metadata limit; PNG allows
+    /// one, and any after the first is read past.
+    fn readExif(d: *Decoder, c: chunks.Header) InitError!void {
+        if (aegis.units.Bytes(u32).fromRaw(c.len).compare(d.options.limits.metadata) == .gt) return d.chunk.fail(error.TooLarge, .limit, d.chunk.chunkStart());
+        if (d.exif != null) return d.chunk.end();
+        try d.charge(c.len);
+        const block = try d.gpa.alloc(u8, c.len);
+        errdefer d.gpa.free(block);
+        try d.chunk.data(block);
+        try d.chunk.end();
+        d.exif = block;
+    }
+
+    /// A chunk no pixel depends on: what it says of the samples (cICP, sRGB,
+    /// gAMA, cHRM) or their density (pHYs) as PNG's third edition lays them
+    /// out, the first of each. One of another length, or with a value PNG
+    /// does not define, says nothing, as does any other chunk.
+    fn readAncillary(d: *Decoder, c: chunks.Header) InitError!void {
+        // The longest of them, cHRM.
+        var held: [32]u8 = undefined;
+        const b = held[0..@min(held.len, c.len)];
+        try d.chunk.data(b);
+        try d.chunk.end();
+        const colour = &d.colour;
+        if (chunks.is(c.type, "cICP") and c.len == 4) {
+            if (colour.cicp == null and b[3] <= 1) colour.cicp = .{ .primaries = b[0], .transfer = b[1], .matrix = b[2], .full_range = b[3] == 1 };
+        } else if (chunks.is(c.type, "sRGB") and c.len == 1) {
+            if (colour.srgb) return;
+            colour.intent = std.enums.fromInt(Info.Colour.Intent, b[0]) orelse return;
+            colour.srgb = true;
+        } else if (chunks.is(c.type, "gAMA") and c.len == 4) {
+            const gamma = std.mem.readInt(u32, b[0..4], .big);
+            if (colour.gamma == null and gamma != 0) colour.gamma = gamma;
+        } else if (chunks.is(c.type, "cHRM") and c.len == 32) {
+            if (colour.primaries != null) return;
+            var v: [4][2]u32 = undefined;
+            for (&v, 0..) |*point, i| point.* = .{ std.mem.readInt(u32, b[i * 8 ..][0..4], .big), std.mem.readInt(u32, b[i * 8 + 4 ..][0..4], .big) };
+            colour.primaries = .{ .white = v[0], .red = v[1], .green = v[2], .blue = v[3] };
+        } else if (chunks.is(c.type, "pHYs") and c.len == 9) {
+            const unit: Info.Density.Unit = switch (b[8]) {
+                0 => .aspect,
+                1 => .metre,
+                else => return,
+            };
+            if (d.density == null) d.density = Info.Density.stored(std.mem.readInt(u32, b[0..4], .big), std.mem.readInt(u32, b[4..8], .big), unit);
+        }
     }
 
     /// fcTL: its sequence number the next one, its numbers bounded.
@@ -362,8 +404,10 @@ pub const Decoder = struct {
     fn freeMeta(d: *Decoder) void {
         if (d.palette) |p| d.gpa.free(p);
         if (d.icc) |p| d.gpa.free(p);
+        if (d.exif) |p| d.gpa.free(p);
         d.palette = null;
         d.icc = null;
+        d.exif = null;
     }
 
     pub fn info(d: *const Decoder) Info {
@@ -373,7 +417,10 @@ pub const Decoder = struct {
             .height = d.header.height,
             .native = d.native(),
             .icc = d.icc,
-            .orientation = d.orientation,
+            .colour = d.colour,
+            .density = exif.densityBeside(d.density, d.exif),
+            .exif = d.exif,
+            .orientation = if (d.exif) |block| exif.orientation(block) orelse .normal else .normal,
             .frames = if (d.anim) |a| a.frames else null,
             .loops = if (d.anim) |a| a.plays else null,
         };

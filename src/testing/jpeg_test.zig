@@ -171,6 +171,63 @@ test "what info gives is the header's: application segments after a scan change 
     try testing.expectEqual(aperture.Info.ColourModel.Kind.ycbcr, after.colour_model.?.kind);
 }
 
+/// A segment of marker `m` holding `data`.
+fn segment(comptime m: u8, comptime data: []const u8) []const u8 {
+    return "\xFF" ++ [1]u8{m} ++ [2]u8{ 0, @intCast(2 + data.len) } ++ data;
+}
+
+/// An EXIF block of 300 pixels to the inch, and an orientation of 3 (a half
+/// turn).
+const photographed = "II\x2a\x00\x08\x00\x00\x00\x03\x00" ++
+    "\x12\x01\x03\x00\x01\x00\x00\x00\x03\x00\x00\x00" ++
+    "\x1a\x01\x05\x00\x01\x00\x00\x00\x2e\x00\x00\x00" ++
+    "\x1b\x01\x05\x00\x01\x00\x00\x00\x2e\x00\x00\x00" ++
+    "\x2c\x01\x00\x00\x01\x00\x00\x00";
+
+test "a JPEG's density is JFIF's, or EXIF's where JFIF names no length, and its EXIF block is handed on" {
+    const exif = comptime segment(0xE1, "Exif\x00\x00" ++ photographed);
+    // JFIF 1.1, its unit and counts, no thumbnail.
+    const jfif = struct {
+        fn of(comptime density: *const [5]u8) []const u8 {
+            return segment(0xE0, "JFIF\x00\x01\x01" ++ density ++ "\x00\x00");
+        }
+    }.of;
+    const inch: aperture.Density = .{ .x = .literal(72), .y = .literal(96), .unit = .inch };
+    const print: aperture.Density = .{ .x = .literal(300), .y = .literal(300), .unit = .inch };
+    const Case = struct { head: []const u8, density: ?aperture.Density, exif: ?[]const u8 };
+    for ([_]Case{
+        .{ .head = comptime jfif("\x01\x00\x48\x00\x60"), .density = inch, .exif = null },
+        .{ .head = comptime jfif("\x02\x00\x48\x00\x60"), .density = .{ .x = inch.x, .y = inch.y, .unit = .centimetre }, .exif = null },
+        .{ .head = comptime jfif("\x00\x00\x02\x00\x01"), .density = .{ .x = .literal(2), .y = .literal(1), .unit = .aspect }, .exif = null },
+        // Square pixels, a count of none, and a unit JFIF does not define.
+        .{ .head = comptime jfif("\x00\x00\x01\x00\x01"), .density = null, .exif = null },
+        .{ .head = comptime jfif("\x01\x00\x00\x00\x60"), .density = null, .exif = null },
+        .{ .head = comptime jfif("\x03\x00\x48\x00\x60"), .density = null, .exif = null },
+        .{ .head = comptime jfif("\x00\x00\x01\x00\x01") ++ exif, .density = print, .exif = photographed },
+        .{ .head = comptime jfif("\x01\x00\x48\x00\x60") ++ exif, .density = inch, .exif = photographed },
+        // The first of two is the file's; an APP1 of another kind is none.
+        .{ .head = comptime segment(0xE1, "http://ns.adobe.com/xap/1.0/\x00<x/>") ++ exif ++ segment(0xE1, "Exif\x00\x00II"), .density = print, .exif = photographed },
+    }) |c| {
+        const file = try tiny(testing.allocator, c.head, 1, "");
+        defer testing.allocator.free(file);
+        var r: std.Io.Reader = .fixed(file);
+        var d = try aperture.jpeg.Decoder.init(testing.allocator, &r, .{});
+        defer d.deinit();
+        const info = d.info();
+        try testing.expectEqual(c.density, info.density);
+        if (c.exif) |want| try testing.expectEqualSlices(u8, want, info.exif.?) else try testing.expectEqual(@as(?[]const u8, null), info.exif);
+        try testing.expectEqual(if (c.exif == null) aperture.Orientation.normal else .rotate_180, info.orientation);
+        try testing.checkAllAllocationFailures(testing.allocator, decodeOnce, .{file});
+    }
+}
+
+/// One decode of `file`, for an allocator that fails.
+fn decodeOnce(gpa: std.mem.Allocator, file: []const u8) !void {
+    var r: std.Io.Reader = .fixed(file);
+    var image = try aperture.decode(gpa, testing.io, &r, .rgb8, .{});
+    image.deinit();
+}
+
 test "an ICC profile is its chunks joined, each once and in order; any other is dropped" {
     const Profile = struct { head: []const u8, icc: ?[]const u8 };
     for ([_]Profile{

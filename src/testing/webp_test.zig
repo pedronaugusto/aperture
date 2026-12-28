@@ -292,6 +292,7 @@ test "a still's EXIF orientation is read after its image, where encoders write i
         .{ .before = "", .after = six, .want = .rotate_90 },
         .{ .before = "", .after = xmp ++ six, .want = .rotate_90 },
         .{ .before = six, .after = "", .want = .rotate_90 },
+        .{ .before = "EXIF\x1c\x00\x00\x00Exif\x00\x00" ++ six[8..], .after = "", .want = .rotate_90 },
         // The first is the file's.
         .{ .before = six, .after = three, .want = .rotate_90 },
         .{ .before = "", .after = six ++ three, .want = .rotate_90 },
@@ -308,6 +309,8 @@ test "a still's EXIF orientation is read after its image, where encoders write i
         var d = try aperture.webp.Decoder.init(testing.allocator, &r, .{});
         defer d.deinit();
         try testing.expectEqual(laid.want, d.info().orientation);
+        // The block is handed on, from its byte order on.
+        if (laid.want == .normal) try testing.expectEqual(@as(?[]const u8, null), d.info().exif) else try testing.expectEqualSlices(u8, six[8..], d.info().exif.?);
         var decoded = try d.decode(testing.io, .rgba8);
         decoded.deinit();
     }

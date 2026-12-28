@@ -12,10 +12,17 @@ All notable changes to aperture are documented here. The format follows
 
 ### Added
 
+- `Info.density`, `Info.exif` and `Info.colour`: a PNG's, a JPEG's or a WebP's pixels to an inch, a centimetre or a metre
+  (`Density`), its EXIF block, and what a PNG's chunks say of its samples (cICP, sRGB, gAMA and cHRM), handed on and
+  applied to nothing. `Density.in` gives a density in another unit.
 - `PixelFormat.bgra8` and `bgra8_premultiplied`, blue first, as most windows' surfaces take their pixels: decoded to,
   converted, scaled and encoded from as any other. `PixelFormat.hasColour` tells colour from gray.
 - `View.crop` and `Mutable.crop`: the part of an image in a rectangle (`Rect`), borrowed from the same pixels. A rectangle
   that is empty or reaches past the image is `OutOfBounds`.
+
+### Changed
+
+- PNG and JPEG: where a file has several EXIF blocks, `Info.orientation` is the first's, as a WebP's is; it was the last's.
 
 ## [0.2.2] - 2026-12-27
 

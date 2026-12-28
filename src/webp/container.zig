@@ -9,7 +9,6 @@
 
 const std = @import("std");
 const Diagnostic = @import("../Diagnostic.zig");
-const Info = @import("../Info.zig");
 const exif = @import("../exif.zig");
 const vp8l = @import("vp8l.zig");
 const vp8 = @import("vp8.zig");
@@ -28,7 +27,7 @@ pub const flag_animation = 0x02;
 pub const flag_icc = 0x20;
 
 /// A still image's container: its bitstream, the chunks before it, and the
-/// orientation its first EXIF chunk gives, before the image or after.
+/// block of its first EXIF chunk, before the image or after.
 pub const Container = struct {
     /// The image's bitstream: from its first byte to the end of the data.
     bitstream: []const u8,
@@ -42,7 +41,7 @@ pub const Container = struct {
     alpha_flag: bool = false,
     alpha: ?[]const u8 = null,
     icc: ?[]const u8 = null,
-    orientation: Info.Orientation = .normal,
+    exif: ?[]const u8 = null,
 };
 
 /// An animation's VP8X chunk: its canvas, its flags, and where the chunks
@@ -174,7 +173,7 @@ pub fn parse(data: []const u8, base: u64, diagnostic: ?*Diagnostic) Error!Header
         const after = at + @as(usize, @intCast(chunk_size + (chunk_size & 1)));
         exif_block = exifIn(file[after .. @as(usize, riff) + 8]);
     }
-    if (exif_block) |block| c.orientation = orientation(block);
+    if (exif_block) |payload| c.exif = exif.unwrapped(payload);
     return .{ .still = c };
 }
 
@@ -191,11 +190,4 @@ fn exifIn(chunks: []const u8) ?[]const u8 {
         rest = rest[@min(rest.len, 8 + @as(usize, size) + (size & 1))..];
     }
     return null;
-}
-
-/// The orientation an EXIF chunk's payload gives (its block with or
-/// without the `Exif\0\0` prefix), normal without one.
-pub fn orientation(payload: []const u8) Info.Orientation {
-    const block = if (std.mem.startsWith(u8, payload, "Exif\x00\x00")) payload[6..] else payload;
-    return exif.orientation(block) orelse .normal;
 }

@@ -23,7 +23,7 @@ frames: aegis.units.Count(Frame, u32) = .fromRaw(1 << 16),
 /// JPEG scans; encoders write about ten for a progressive file, at most one
 /// a component for a sequential one.
 scans: aegis.units.Count(Scan, u16) = .fromRaw(64),
-/// The ICC profile and EXIF read: a PNG's profile inflated, and each of its
-/// eXIf chunks; a JPEG's APP1 and APP2 segments, all together. A WebP's are
-/// its file's, held to `memory`.
+/// The ICC profile and EXIF read, which the decoder keeps for `info`: a
+/// PNG's profile inflated, and each of its eXIf chunks; a JPEG's APP1 and
+/// APP2 segments, all together. A WebP's are its file's, held to `memory`.
 metadata: aegis.units.Bytes(u32) = .literal("16MiB"),

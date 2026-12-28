@@ -13,6 +13,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const aegis = @import("aegis");
 const Diagnostic = @import("../Diagnostic.zig");
+const exif = @import("../exif.zig");
 const container = @import("container.zig");
 
 pub const Error = error{ Invalid, TooLarge, OutOfMemory };
@@ -43,8 +44,8 @@ pub const Animation = struct {
     /// without one.
     background: u32 = 0xffffffff,
     frames: []Frame = &.{},
-    /// The first ICCP and EXIF chunks' payloads, where VP8X's flags say
-    /// the file has them.
+    /// The first ICCP chunk's profile and EXIF chunk's block, where VP8X's
+    /// flags say the file has them.
     icc: ?[]const u8 = null,
     exif: ?[]const u8 = null,
 
@@ -138,7 +139,7 @@ const Parser = struct {
             } else {
                 const payload = p.file[p.at..][0..c.size];
                 if (eql(c.tag, "ICCP") and flags & container.flag_icc != 0 and p.animation.icc == null) p.animation.icc = payload;
-                if (eql(c.tag, "EXIF") and flags & flag_exif != 0 and p.animation.exif == null) p.animation.exif = payload;
+                if (eql(c.tag, "EXIF") and flags & flag_exif != 0 and p.animation.exif == null) p.animation.exif = exif.unwrapped(payload);
                 p.at += c.padded;
             }
             if (p.at == p.file.len) return;

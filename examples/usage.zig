@@ -30,6 +30,14 @@ pub fn main(init: std.process.Init) !void {
     if (!std.mem.eql(u8, image.pixels, &pixels)) return error.RoundTrip;
     // --- README:decode ---
 
+    // What the file says of itself, before any pixel.
+    var header: std.Io.Reader = .fixed(file.written());
+    var decoder: aperture.png.Decoder = try .init(gpa, &header, .{});
+    defer decoder.deinit();
+    const info = decoder.info();
+    const printed = if (info.density) |density| density.in(.inch) else null;
+    if (printed != null or info.orientation != .normal) return error.RoundTrip;
+
     // A part of the image, written alone.
     const part = try image.view().crop(.{ .x = 1, .y = 0, .width = 2, .height = 2 });
     try aperture.png.encode(gpa, &file.writer, part, .{});

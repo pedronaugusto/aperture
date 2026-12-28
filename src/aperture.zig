@@ -13,6 +13,8 @@ pub const PixelFormat = pixel_.PixelFormat;
 pub const Info = @import("Info.zig");
 pub const Format = Info.Format;
 pub const Orientation = Info.Orientation;
+/// The pixels to an inch, a centimetre or a metre, or the shape of one.
+pub const Density = Info.Density;
 pub const Limits = @import("Limits.zig");
 pub const Image = @import("Image.zig");
 pub const View = Image.View;

@@ -268,6 +268,116 @@ test "an ICC profile is inflated whole, to the metadata limit and no further" {
     }
 }
 
+/// A chunk of `kind` holding `data`, its CRC made.
+fn chunkOf(gpa: std.mem.Allocator, kind: *const [4]u8, data: []const u8) ![]u8 {
+    var len: [4]u8 = undefined;
+    std.mem.writeInt(u32, &len, @intCast(data.len), .big);
+    const chunk = try std.mem.concat(gpa, u8, &.{ &len, kind, data, &.{ 0, 0, 0, 0 } });
+    fixCrc(chunk, 0);
+    return chunk;
+}
+
+/// A PNG of one gray pixel with `chunks` after its IHDR.
+fn withChunks(gpa: std.mem.Allocator, chunks: []const []const u8) ![]u8 {
+    const dot: aperture.View = .{ .width = .literal(1), .height = .literal(1), .format = .gray8, .stride = .fromRaw(1), .pixels = &.{7} };
+    const file = try encoded(gpa, dot, .{});
+    // The signature's 8 bytes and IHDR's 25.
+    return std.mem.concat(gpa, u8, &.{ file[0..33], try std.mem.concat(gpa, u8, chunks), file[33..] });
+}
+
+/// EXIF of an orientation of 6 (a quarter turn right).
+const turned = "MM\x00\x2a\x00\x00\x00\x08\x00\x01\x01\x12\x00\x03\x00\x00\x00\x01\x00\x06\x00\x00";
+
+test "what a PNG's chunks say of its colour, density and EXIF is handed on as PNG lays it out" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    // sRGB's primaries, as PNG's own table gives them for cHRM.
+    var primaries: [32]u8 = undefined;
+    for ([_]u32{ 31270, 32900, 64000, 33000, 30000, 60000, 15000, 6000 }, 0..) |v, i| std.mem.writeInt(u32, primaries[i * 4 ..][0..4], v, .big);
+    const file = try withChunks(gpa, &.{
+        try chunkOf(gpa, "cICP", &.{ 9, 16, 0, 1 }),
+        try chunkOf(gpa, "sRGB", &.{1}),
+        try chunkOf(gpa, "gAMA", &.{ 0, 0, 0xb1, 0x8f }),
+        try chunkOf(gpa, "cHRM", &primaries),
+        try chunkOf(gpa, "pHYs", &.{ 0, 0, 0x0b, 0x13, 0, 0, 0x2e, 0x23, 1 }),
+        try chunkOf(gpa, "eXIf", turned),
+        // The first of each is the file's.
+        try chunkOf(gpa, "gAMA", &.{ 0, 1, 0x86, 0xa0 }),
+        try chunkOf(gpa, "sRGB", &.{3}),
+        try chunkOf(gpa, "pHYs", &.{ 0, 0, 0, 1, 0, 0, 0, 2, 0 }),
+        try chunkOf(gpa, "eXIf", "II"),
+    });
+    var r: std.Io.Reader = .fixed(file);
+    var d: aperture.png.Decoder = try .init(testing.allocator, &r, .{});
+    defer d.deinit();
+    const info = d.info();
+    try testing.expectEqual(aperture.Info.Colour{
+        .cicp = .{ .primaries = 9, .transfer = 16, .matrix = 0, .full_range = true },
+        .srgb = true,
+        .intent = .relative_colorimetric,
+        .gamma = 45455,
+        .primaries = .{ .white = .{ 31270, 32900 }, .red = .{ 64000, 33000 }, .green = .{ 30000, 60000 }, .blue = .{ 15000, 6000 } },
+    }, info.colour);
+    try testing.expectEqual(@as(?aperture.Density, .{ .x = .literal(2835), .y = .literal(11811), .unit = .metre }), info.density);
+    try testing.expectEqualSlices(u8, turned, info.exif.?);
+    try testing.expectEqual(aperture.Orientation.rotate_90, info.orientation);
+    var image = try d.decode(testing.io, .gray8);
+    defer image.deinit();
+    try testing.expectEqualSlices(u8, &.{7}, image.pixels);
+}
+
+test "a PNG's chunk that is not as PNG has it says nothing, and the image decodes" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const file = try withChunks(gpa, &.{
+        try chunkOf(gpa, "cICP", &.{ 9, 16, 0, 2 }),
+        try chunkOf(gpa, "cICP", &.{ 9, 16, 0 }),
+        try chunkOf(gpa, "sRGB", &.{4}),
+        try chunkOf(gpa, "sRGB", ""),
+        try chunkOf(gpa, "gAMA", &.{ 0, 0, 0, 0 }),
+        try chunkOf(gpa, "gAMA", &.{ 0, 0, 0, 1, 0 }),
+        try chunkOf(gpa, "cHRM", &@as([31]u8, @splat(1))),
+        try chunkOf(gpa, "cHRM", &@as([40]u8, @splat(1))),
+        try chunkOf(gpa, "pHYs", &.{ 0, 0, 0, 1, 0, 0, 0, 2, 2 }),
+        try chunkOf(gpa, "pHYs", &.{ 0, 0, 0, 0, 0, 0, 0, 2, 1 }),
+        // Square pixels, of no length.
+        try chunkOf(gpa, "pHYs", &.{ 0, 0, 0, 1, 0, 0, 0, 1, 0 }),
+        try chunkOf(gpa, "eXIf", ""),
+    });
+    var r: std.Io.Reader = .fixed(file);
+    var d: aperture.png.Decoder = try .init(testing.allocator, &r, .{});
+    defer d.deinit();
+    const info = d.info();
+    try testing.expectEqual(aperture.Info.Colour{}, info.colour);
+    try testing.expectEqual(@as(?aperture.Density, null), info.density);
+    try testing.expectEqual(aperture.Orientation.normal, info.orientation);
+    var image = try d.decode(testing.io, .gray8);
+    defer image.deinit();
+    try testing.expectEqualSlices(u8, &.{7}, image.pixels);
+}
+
+test "a PNG's EXIF is held to the metadata limit, and freed when memory runs out" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const file = try withChunks(gpa, &.{try chunkOf(gpa, "eXIf", turned)});
+    var diagnostic: aperture.Diagnostic = .{};
+    var r: std.Io.Reader = .fixed(file);
+    try testing.expectError(error.TooLarge, aperture.png.Decoder.init(testing.allocator, &r, .{ .limits = .{ .metadata = .fromRaw(turned.len - 1) }, .diagnostic = &diagnostic }));
+    try testing.expectEqual(aperture.Diagnostic.Reason.limit, diagnostic.reason);
+    try testing.expectEqual(@as(u64, 33), diagnostic.offset.raw());
+    try testing.checkAllAllocationFailures(testing.allocator, decodeOnce, .{file});
+}
+
+/// One decode of `file`, for an allocator that fails.
+fn decodeOnce(gpa: std.mem.Allocator, file: []const u8) !void {
+    var r: std.Io.Reader = .fixed(file);
+    var image = try aperture.decode(gpa, testing.io, &r, .rgba8, .{});
+    image.deinit();
+}
+
 test "decode reads through a buffer of 12 bytes, and a Decoder through one of a byte" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();

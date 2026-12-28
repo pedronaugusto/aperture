@@ -127,11 +127,13 @@ pub const Decoder = struct {
     quant: [4]?[64]u16 = @splat(null),
     restart: u16 = 0,
     jfif: bool = false,
+    /// Private: JFIF's density, and the first APP1 segment that holds EXIF.
+    density: ?Info.Density = null,
+    exif: ?[]u8 = null,
     adobe: ?u8 = null,
     /// The ICC profile, once every chunk of it is read.
     icc: ?[]const u8 = null,
     profile: Profile = .{},
-    orientation: Info.Orientation = .normal,
     /// Private: the scan whose header is read and its data not.
     pending: ?Scan = null,
     /// Private: the scans begun, at most `Limits.scans`.
@@ -212,7 +214,8 @@ pub const Decoder = struct {
     }
 
     /// APP0 (JFIF) and APP14 (Adobe) as libjpeg reads them; APP1's EXIF
-    /// orientation and APP2's ICC profile within the metadata limit.
+    /// block, the first kept, and APP2's ICC profile within the metadata
+    /// limit.
     fn application(d: *Decoder, m: u8) InitError!void {
         const len = try d.src.word();
         if (len <= 2) return;
@@ -229,19 +232,29 @@ pub const Decoder = struct {
             if (aegis.units.Bytes(u32).fromRaw(d.metadata).compare(d.options.limits.metadata) == .gt) return d.src.fail(error.TooLarge, .limit, d.src.offset);
         }
         try d.charge(keep);
-        const data = try d.gpa.alloc(u8, keep);
+        var data = try d.gpa.alloc(u8, keep);
         defer d.gpa.free(data);
         try d.src.take(data);
         try d.src.skip(n - keep);
         switch (m) {
             0xE0 => if (keep >= 14 and std.mem.eql(u8, data[0..5], "JFIF\x00")) {
                 d.jfif = true;
+                // After its version, the unit and a count each way.
+                const unit: ?Info.Density.Unit = switch (data[7]) {
+                    0 => .aspect,
+                    1 => .inch,
+                    2 => .centimetre,
+                    else => null,
+                };
+                d.density = if (unit) |u| Info.Density.stored(std.mem.readInt(u16, data[8..10], .big), std.mem.readInt(u16, data[10..12], .big), u) else null;
             },
             0xEE => if (keep >= 12 and std.mem.eql(u8, data[0..5], "Adobe")) {
                 d.adobe = data[11];
             },
-            0xE1 => if (keep >= 6 and std.mem.eql(u8, data[0..6], "Exif\x00\x00")) {
-                d.orientation = exif.orientation(data[6..]) orelse .normal;
+            0xE1 => if (d.exif == null and std.mem.startsWith(u8, data, exif.prefix)) {
+                // Kept, not freed here.
+                d.exif = data;
+                data = &.{};
             },
             0xE2 => if (keep >= 14 and std.mem.eql(u8, data[0..12], "ICC_PROFILE\x00")) try d.iccChunk(data[12], data[13], data[14..]),
             else => {},
@@ -378,13 +391,16 @@ pub const Decoder = struct {
     }
 
     pub fn info(d: *const Decoder) Info {
+        const tiff: ?[]const u8 = if (d.exif) |kept| kept[exif.prefix.len..] else null;
         return .{
             .format = .jpeg,
             .width = d.width,
             .height = d.height,
             .native = if (d.count == 1) .gray8 else .rgb8,
             .icc = d.icc,
-            .orientation = d.orientation,
+            .density = exif.densityBeside(d.density, tiff),
+            .exif = tiff,
+            .orientation = if (tiff) |t| exif.orientation(t) orelse .normal else .normal,
             .colour_model = d.model(),
         };
     }
@@ -740,6 +756,8 @@ pub const Decoder = struct {
     fn freeMeta(d: *Decoder) void {
         d.profile.data.deinit(d.gpa);
         d.icc = null;
+        if (d.exif) |kept| d.gpa.free(kept);
+        d.exif = null;
     }
 };
 
