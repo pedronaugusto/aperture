@@ -66,6 +66,8 @@ const Mask = struct {
     fn sample(m: Mask, p: u32, comptime T: type, without: T) T {
         if (m.max == 0) return without;
         const full: u64 = std.math.maxInt(T);
+        // As most masks are, and with no division.
+        if (m.max == full) return @intCast(p >> m.shift & m.max);
         return @intCast(((p >> m.shift & m.max) * full + m.max / 2) / m.max);
     }
 };
