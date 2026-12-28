@@ -171,6 +171,34 @@ test "run lengths of 8 bits and of 4, with moves and an early end; what no run g
     try expectIndices(.{ .width = 8, .height = 1, .bits = 4, .compression = 2, .more = four }, "\x05\x12\x00\x03\x30\x10\x00\x00", &.{ 1, 2, 1, 2, 1, 3, 0, 1 });
 }
 
+test "a run past its row's end is dropped there, and no other row has any of it" {
+    // Two by three from the bottom: a run of 255 in an empty row, one of 5 that
+    // begins at the row's last pixel, and more runs in a full row.
+    try expectIndices(.{ .width = 2, .height = 3, .bits = 8, .compression = 1, .more = four }, "\xff\x01\x00\x00" ++ "\x01\x02\x05\x03\x00\x00" ++ "\x02\x01\xff\x02\x01\x03\x00\x01", &.{
+        1, 1,
+        2, 3,
+        1, 1,
+    });
+    // Of 4 bits: 1 and 2 by turns, cut after the third.
+    try expectIndices(.{ .width = 3, .height = 2, .bits = 4, .compression = 2, .more = four }, "\xff\x12\x00\x00" ++ "\x00\x01", &.{
+        0, 0, 0,
+        1, 2, 1,
+    });
+}
+
+test "runs past a row's end are each read once, and end with the file" {
+    // A thousand runs of 3 in the first of two rows of one pixel.
+    const runs: [2000]u8 = @splat(3);
+    const h: Head = .{ .width = 1, .height = 2, .bits = 8, .compression = 1, .more = four };
+    const file = try h.file(testing.allocator, &runs);
+    defer testing.allocator.free(file);
+    var r: std.Io.Reader = .fixed(file);
+    var diagnostic: aperture.Diagnostic = .{};
+    try testing.expectError(error.Truncated, aperture.decode(testing.allocator, testing.io, &r, .rgb8, .{ .diagnostic = &diagnostic }));
+    try testing.expectEqual(@as(u64, file.len), diagnostic.offset.raw());
+    try testing.expectEqual(@as(usize, 0), r.bufferedLen());
+}
+
 test "the density is to the metre, and a V4's or a V5's colour space and intent are handed on" {
     const Case = struct { head: Head, colour: aperture.Info.Colour };
     for ([_]Case{
@@ -218,8 +246,7 @@ test "what breaks the format's rules, or aperture does not read, is refused with
         .{ .head = .{ .width = 1, .height = 1, .bits = 24, .off = 5 }, .err = error.Truncated, .reason = .truncated, .offset = 54 },
         // Pixels at byte 0xffffffff.
         .{ .head = .{ .width = 1, .height = 1, .bits = 24, .off = -1 - 54 }, .err = error.Truncated, .reason = .truncated, .offset = 54 },
-        // A run, pixels stored and a move, each one past the row.
-        .{ .head = .{ .width = 2, .height = 1, .bits = 8, .compression = 1, .more = four }, .pixels = "\x03\x00", .err = error.Invalid, .reason = .pixel_data, .offset = 70 },
+        // Pixels stored and a move, each one past the row.
         .{ .head = .{ .width = 2, .height = 1, .bits = 8, .compression = 1, .more = four }, .pixels = "\x00\x03\x00\x00\x00\x00", .err = error.Invalid, .reason = .pixel_data, .offset = 70 },
         .{ .head = .{ .width = 2, .height = 1, .bits = 8, .compression = 1, .more = four }, .pixels = "\x01\x00\x00\x02\x02\x00", .err = error.Invalid, .reason = .pixel_data, .offset = 72 },
     }) |case| {

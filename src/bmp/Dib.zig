@@ -286,7 +286,9 @@ pub fn row(d: *Dib, src: *Source, stored: []u8, out: []u8) plain.RowError!void {
 
 /// A row of indices from its runs: a count and what is repeated, or a zero and
 /// then the row's end (0), the image's (1), a move right and up (2), or how many
-/// stored as they are. What no run gives is index 0.
+/// stored as they are. What no run gives is index 0. A run's pixels past the
+/// row's end are dropped, as files have them and other decoders drop them; more
+/// of them stored, or a move past it, is refused.
 fn runs(d: *Dib, src: *Source, out: []u8) plain.RowError!void {
     @memset(out, 0);
     if (d.ended) return;
@@ -301,9 +303,9 @@ fn runs(d: *Dib, src: *Source, out: []u8) plain.RowError!void {
         const count = try src.byte();
         const what = try src.byte();
         if (count > 0) {
-            if (count > out.len - x) return src.fail(error.Invalid, .pixel_data, at);
-            for (out[x..][0..count], 0..) |*o, i| o.* = if (d.coding == .rle8) what else nibble(what, i);
-            x += count;
+            const within = @min(count, out.len - x);
+            for (out[x..][0..within], 0..) |*o, i| o.* = if (d.coding == .rle8) what else nibble(what, i);
+            x += within;
             continue;
         }
         switch (what) {
