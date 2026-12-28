@@ -116,8 +116,10 @@ nothing.
   take, are `Unsupported`. A V5 profile is neither read nor written: it lies after the pixels, which `info`
   comes before. Written: 24 bits for colour, 32 with masks for alpha, 8 with a palette for gray and `indexed8`.
 - **TGA** reads colour-mapped, true-colour and gray pixels of 8 to 32 bits, run-length coded or not, from any
-  corner. The descriptor says how many of a pixel's bits are alpha, and with none the fourth byte is not taken
-  for it.
+  corner. The fourth byte of a 32-bit colour is its alpha even where the descriptor counts no such bits, as
+  other decoders take it: files that have alpha and do not count it are common. A caller who knows the byte
+  means nothing decodes to a format without alpha. The top bit of a 16-bit colour is alpha only where it is
+  counted.
 - **QOI** both ways, its end marker required.
 - **PNM** is P1 to P6 and PAM (P7) for gray and RGB with and without alpha, samples scaled from the file's
   maximum to all of 8 bits, or of 16 where it passes 255. Several images one after another are read one decoder

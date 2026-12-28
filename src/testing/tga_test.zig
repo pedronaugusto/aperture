@@ -54,20 +54,22 @@ fn expect(c: Case) !void {
     try testing.expectEqualSlices(u8, c.pixels, image.pixels);
 }
 
-test "true colour of each depth, blue first, alpha only where the descriptor counts it" {
+test "true colour of each depth, blue first, alpha of 32 bits always and of 16 where the descriptor counts it" {
     const one: Head = .{ .kind = 2, .width = 1, .height = 1, .depth = 24 };
     var h = one;
     try expect(.{ .head = h, .rest = "\x01\x02\x03", .native = .rgb8, .pixels = &.{ 3, 2, 1 } });
     h.depth = 32;
-    try expect(.{ .head = h, .rest = "\x01\x02\x03\x04", .native = .rgb8, .pixels = &.{ 3, 2, 1 } });
-    h.descriptor = 8;
-    try expect(.{ .head = h, .rest = "\x01\x02\x03\x04", .native = .rgba8, .pixels = &.{ 3, 2, 1, 4 } });
+    for ([_]u8{ 0, 8 }) |counted| {
+        h.descriptor = counted;
+        try expect(.{ .head = h, .rest = "\x01\x02\x03\x04", .native = .rgba8, .pixels = &.{ 3, 2, 1, 4 } });
+    }
     // 0 11111 10000 00001, low byte first: 31, 16 and 1 of 31 are 255, 131.6
     // and 8.2 of 255.
     h.depth = 15;
     h.descriptor = 0;
     try expect(.{ .head = h, .rest = "\x01\x7e", .native = .rgb8, .pixels = &.{ 255, 132, 8 } });
     h.depth = 16;
+    try expect(.{ .head = h, .rest = "\x01\x7e", .native = .rgb8, .pixels = &.{ 255, 132, 8 } });
     h.descriptor = 1;
     try expect(.{ .head = h, .rest = "\x01\x7e", .native = .rgba8, .pixels = &.{ 255, 132, 8, 0 } });
     try expect(.{ .head = h, .rest = "\x01\xfe", .native = .rgba8, .pixels = &.{ 255, 132, 8, 255 } });
@@ -92,6 +94,29 @@ test "a colour map begins at the index it says, after the file's name; one besid
     // Indices before the map and past it are opaque black.
     try expect(.{ .head = mapped, .rest = "abc" ++ "\x01\x02\x03\x04\x05\x06" ++ "\x02\x03\x00\x09", .native = .indexed8, .pixels = &.{ 3, 2, 1, 255, 6, 5, 4, 255, 0, 0, 0, 255, 0, 0, 0, 255 } });
     try expect(.{ .head = .{ .map = 1, .kind = 2, .len = 2, .map_depth = 16, .width = 1, .height = 1, .depth = 24 }, .rest = "\xff\xff\xff\xff" ++ "\x01\x02\x03", .native = .rgb8, .pixels = &.{ 3, 2, 1 } });
+}
+
+test "a colour map's entries have alpha as pixels of their depth do" {
+    var h: Head = .{ .map = 1, .kind = 1, .len = 1, .map_depth = 32, .width = 1, .height = 1, .depth = 8 };
+    for ([_]u8{ 0, 8 }) |counted| {
+        h.descriptor = counted;
+        try expect(.{ .head = h, .rest = "\x01\x02\x03\x04" ++ "\x00", .native = .indexed8, .pixels = &.{ 3, 2, 1, 4 } });
+    }
+    h.map_depth = 16;
+    h.descriptor = 0;
+    try expect(.{ .head = h, .rest = "\x01\x7e" ++ "\x00", .native = .indexed8, .pixels = &.{ 255, 132, 8, 255 } });
+    h.descriptor = 1;
+    try expect(.{ .head = h, .rest = "\x01\x7e" ++ "\x00", .native = .indexed8, .pixels = &.{ 255, 132, 8, 0 } });
+}
+
+test "a caller who knows a fourth byte means nothing decodes to a format without alpha" {
+    const h: Head = .{ .kind = 2, .width = 1, .height = 1, .depth = 32 };
+    const file = try std.mem.concat(testing.allocator, u8, &.{ &h.bytes(), "\x01\x02\x03\x00" });
+    defer testing.allocator.free(file);
+    var r: std.Io.Reader = .fixed(file);
+    var image = try aperture.decode(testing.allocator, testing.io, &r, .rgb8, .{ .format = .tga });
+    defer image.deinit();
+    try testing.expectEqualSlices(u8, &.{ 3, 2, 1 }, image.pixels);
 }
 
 test "packets store a run once or pixels as they are, and may pass a row's end" {

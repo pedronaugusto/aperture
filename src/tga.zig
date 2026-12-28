@@ -7,9 +7,13 @@
 //! (`DecodeOptions.format`) or comes here. `signed` looks for the one at a
 //! version 2 file's end.
 //!
-//! A pixel's attribute bits are its alpha where the descriptor counts them, and
-//! nothing where it counts none. What a version 2 file says of them past its
-//! pixels, a decoder does not see. The reader is left after the pixels.
+//! The fourth byte of a colour of 32 bits is its alpha, in a pixel or in the
+//! colour map, whether or not the descriptor counts it: many a writer leaves the
+//! count at none, and other decoders take the byte all the same. A caller who
+//! knows that it means nothing decodes to a format without alpha, as `rgb8`.
+//! The top bit of a colour of 16 is alpha only where the descriptor counts it.
+//! What a version 2 file says of either past its pixels, a decoder does not see.
+//! The reader is left after the pixels.
 
 const std = @import("std");
 const Io = std.Io;
@@ -84,7 +88,7 @@ pub const Codec = struct {
             .height = try plain.side(src, std.mem.readInt(u16, h[14..16], .little), 12),
             .kind = kind,
             .depth = depth,
-            .alpha = attributes and (depth == 16 or depth == 32),
+            .alpha = hasAlpha(depth, attributes),
             .coded = coded,
             .descriptor = descriptor,
         };
@@ -94,6 +98,12 @@ pub const Codec = struct {
         if (h[1] == 1) try c.readMap(src, map, attributes);
         if (kind == .mapped and c.count == 0) return src.fail(error.Invalid, .tga_map, 3);
         return c;
+    }
+
+    /// Whether a stored pixel or colour of `depth` bits has alpha, by whether
+    /// the descriptor counts any attribute bits.
+    fn hasAlpha(depth: u8, attributes: bool) bool {
+        return depth == 32 or (depth == 16 and attributes);
     }
 
     const Map = struct { first: u16, len: u16, depth: u8 };
@@ -114,7 +124,7 @@ pub const Codec = struct {
             // Past the 256 an index of 8 bits reaches, none asks for it.
             const at = map.first + i;
             if (at >= c.colours.len) continue;
-            c.colours[at] = colourOf(b[0..entry_len], attributes and map.depth != 15);
+            c.colours[at] = colourOf(b[0..entry_len], hasAlpha(map.depth, attributes));
             c.count = at + 1;
         }
     }
