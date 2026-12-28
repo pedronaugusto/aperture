@@ -47,6 +47,23 @@ const alphaless = header(1, 1, 32) ++ "\x01\x02\x03\x00" ++ "\x00\x00\x00\x00";
 /// One by one in 8 bits, its compression 1.
 const run_lengths = header(1, 1, 8)[0..16] ++ "\x01" ++ header(1, 1, 8)[17..];
 
+/// A header of two colours listed, and those.
+fn listing(comptime width: u8, comptime height: u8, comptime bits: u8) *const [48]u8 {
+    return header(width, height, bits)[0..32] ++ "\x02\x00\x00\x00" ++ "\x00\x00\x00\x00" ++ "\x01\x02\x03\x00" ++ "\x04\x05\x06\x00";
+}
+
+/// Two by one in 1, 4 and 8 bits: the second colour and the first, one of them
+/// masked.
+const of_1_bit = listing(2, 1, 1) ++ "\x80\x00\x00\x00" ++ "\x40\x00\x00\x00";
+const of_4_bits = listing(2, 1, 4) ++ "\x10\x00\x00\x00" ++ "\x40\x00\x00\x00";
+const of_8_bits = listing(2, 1, 8) ++ "\x01\x00\x00\x00" ++ "\x40\x00\x00\x00";
+
+/// One by one in 16 bits, five a colour: all of red.
+const of_16_bits = header(1, 1, 16) ++ "\x00\x7c\x00\x00" ++ "\x00\x00\x00\x00";
+
+/// One by one in 24 bits, the list before them read past.
+const advised = listing(1, 1, 24) ++ "\x07\x08\x09\x00" ++ "\x00\x00\x00\x00";
+
 /// One by one in 24 bits, with 2^32 - 1 colours listed that are not there.
 const many_colours = header(1, 1, 24)[0..32] ++ "\xff\xff\xff\xff" ++ "\x00\x00\x00\x00" ++ "\x01\x02\x03\x00" ++ "\x00\x00\x00\x00";
 
@@ -68,6 +85,11 @@ test "a bitmap's mask makes a pixel clear, and gives way to alpha of its own" {
         // So a mask that is not there is not missed.
         .{ .width = 2, .height = 1, .bytes = clear[0..48], .want = &.{ 3, 2, 1, 128, 6, 5, 4, 255 } },
         .{ .width = 1, .height = 1, .bytes = alphaless, .want = &.{ 3, 2, 1, 255 } },
+        .{ .width = 2, .height = 1, .bytes = of_1_bit, .want = &.{ 6, 5, 4, 255, 0, 0, 0, 0 } },
+        .{ .width = 2, .height = 1, .bytes = of_4_bits, .want = &.{ 6, 5, 4, 255, 0, 0, 0, 0 } },
+        .{ .width = 2, .height = 1, .bytes = of_8_bits, .want = &.{ 6, 5, 4, 255, 0, 0, 0, 0 } },
+        .{ .width = 1, .height = 1, .bytes = of_16_bits, .want = &.{ 255, 0, 0, 255 } },
+        .{ .width = 1, .height = 1, .bytes = advised, .want = &.{ 9, 8, 7, 255 } },
     }) |case| {
         const file = try icon(testing.allocator, &.{.{ .width = case.width, .height = case.height, .bits = 0, .bytes = case.bytes }});
         defer testing.allocator.free(file);
