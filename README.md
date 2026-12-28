@@ -1,9 +1,9 @@
 # aperture
 
 aperture: image codecs for Zig: PNG (with APNG), JPEG, GIF and WebP decoding, PNG and JPEG
-encoding, TGA, QOI and PNM both ways, pixel conversion, scaling and palette quantization. Every
-decoder reads from a std.Io.Reader, the header before any pixel, and holds every allocation and every
-unit of work to limits charged before they are spent, so an untrusted image can't buy unbounded
+encoding, BMP, TGA, QOI and PNM both ways, pixel conversion, scaling and palette quantization.
+Every decoder reads from a std.Io.Reader, the header before any pixel, and holds every allocation
+and every unit of work to limits charged before they are spent, so an untrusted image can't buy unbounded
 memory or time. Built on warp (zlib and LZW) and aegis.
 
 PNG goes both ways (every colour type and bit depth, Adam7 read, palette and tRNS, 16-bit samples,
@@ -19,7 +19,8 @@ byte.
 
 The plain formats go both ways, their encoders allocating nothing: QOI, chunk for chunk as its
 specification's own encoder writes it; Netpbm's PBM, PGM, PPM and PAM, with samples of any
-maximum read; and TGA, colour-mapped, true-colour or gray, run-length coded or not.
+maximum read; TGA, colour-mapped, true-colour or gray, run-length coded or not; and BMP, of any
+of its headers and depths, with bit masks and run-length coding read.
 
 ## Install
 

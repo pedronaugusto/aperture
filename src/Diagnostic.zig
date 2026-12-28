@@ -130,4 +130,22 @@ pub const Reason = enum {
     /// A mapped image without a colour map, or a map whose entries are not of
     /// 15, 16, 24 or 32 bits.
     tga_map,
+
+    // BMP.
+    /// Unsupported: a header of a length that is none of Windows's or OS/2's.
+    bmp_header,
+    /// Bits a pixel other than 1, 2, 4, 8, 16, 24 or 32; Unsupported where
+    /// they are 64, or none.
+    bmp_depth,
+    /// A compression Windows does not define, or one that is not for the depth,
+    /// or run lengths in a bitmap stored from the top (Invalid); JPEG, PNG,
+    /// CMYK, or OS/2's own two (Unsupported).
+    bmp_compression,
+    /// Bit masks that overlap, pass the pixel's bits, are not of bits side by
+    /// side, or are of no colour.
+    bmp_masks,
+    /// An indexed bitmap that lists no colour.
+    bmp_palette,
+    /// The pixels said to start before the headers end.
+    bmp_offset,
 };

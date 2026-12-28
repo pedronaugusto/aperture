@@ -10,7 +10,7 @@ const aperture = @import("../aperture.zig");
 const PixelFormat = aperture.PixelFormat;
 
 /// The namespaces under test.
-const formats = [_]type{ aperture.qoi, aperture.pnm, aperture.tga };
+const formats = [_]type{ aperture.qoi, aperture.pnm, aperture.tga, aperture.bmp };
 
 /// What a file holds after its pixels, which a decoder does not read.
 fn after(comptime format: type) usize {

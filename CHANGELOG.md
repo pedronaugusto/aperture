@@ -17,6 +17,8 @@ All notable changes to aperture are documented here. The format follows
 
 ### Added
 
+- `bmp`: BMP read, of every header from OS/2's to V5's, 1 to 32 bits a pixel, any bit masks and both run-length codings,
+  and written, with alpha where the image has it. `detect` and `decode` know it.
 - `tga`: TGA read, colour-mapped, true-colour and gray, run-length coded or not and from any corner, and written.
   `tga.signed` tells a whole file of version 2 by its end. `DecodeOptions.format` names a file's format to `decode`, the
   one way it reads a TGA: `detect` never claims one, as nothing at its start tells it.

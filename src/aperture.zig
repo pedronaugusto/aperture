@@ -35,6 +35,8 @@ pub const gif = @import("gif.zig");
 pub const jpeg = @import("jpeg.zig");
 /// WebP, decoded.
 pub const webp = @import("webp.zig");
+/// BMP, both ways.
+pub const bmp = @import("bmp.zig");
 /// QOI, both ways.
 pub const qoi = @import("qoi.zig");
 /// PBM, PGM, PPM and PAM, both ways.
@@ -67,6 +69,9 @@ pub fn detect(prefix: []const u8) ?Format {
     if (prefix.len >= 12 and std.mem.eql(u8, prefix[0..4], "RIFF") and std.mem.eql(u8, prefix[8..12], "WEBP")) return .webp;
     if (std.mem.startsWith(u8, prefix, "qoif")) return .qoi;
     if (isPnm(prefix)) return .pnm;
+    // Two letters are too few to go by: the four bytes after the file's length
+    // are to be zero.
+    if (prefix.len >= 10 and std.mem.eql(u8, prefix[0..2], "BM") and std.mem.eql(u8, prefix[6..10], &.{ 0, 0, 0, 0 })) return .bmp;
     return null;
 }
 
@@ -95,7 +100,7 @@ pub const DecodeOptions = struct {
 
 /// What `decode` can fail with, whichever format the image is in.
 /// `DecodeOptions.diagnostic` says where the bytes were refused and why.
-pub const DecodeError = png.InitError || png.ReadError || gif.InitError || gif.ReadError || jpeg.InitError || jpeg.ReadError || webp.InitError || webp.ReadError || qoi.InitError || qoi.ReadError || pnm.InitError || pnm.ReadError || tga.InitError || tga.ReadError;
+pub const DecodeError = png.InitError || png.ReadError || gif.InitError || gif.ReadError || jpeg.InitError || jpeg.ReadError || webp.InitError || webp.ReadError || qoi.InitError || qoi.ReadError || pnm.InitError || pnm.ReadError || tga.InitError || tga.ReadError || bmp.InitError || bmp.ReadError;
 
 /// One-shot: the format from the first bytes, or as `options` names it, its
 /// header, then the whole image converted to `want`. `io` is checked for a
@@ -150,6 +155,7 @@ test {
     _ = qoi;
     _ = pnm;
     _ = tga;
+    _ = bmp;
     _ = @import("Source.zig");
     _ = @import("plain.zig");
     _ = Image;
