@@ -87,6 +87,61 @@ fn once(r: *std.Io.Reader, diagnostic: *aperture.Diagnostic) !void {
     image.deinit();
 }
 
+test "a header is held to 1 MiB, whatever fills it" {
+    const most = 1 << 20;
+    const Fill = struct { start: []const u8, with: []const u8 };
+    const file = try testing.allocator.alloc(u8, most + 64);
+    defer testing.allocator.free(file);
+    // A comment, many short ones, white space, a number of zeros; and a PAM's
+    // comment, comments, and empty lines.
+    for ([_]Fill{
+        .{ .start = "P5 #", .with = "x" },
+        .{ .start = "P5 ", .with = "#\n" },
+        .{ .start = "P5 ", .with = " " },
+        .{ .start = "P5 ", .with = "0" },
+        .{ .start = "P7\n#", .with = "x" },
+        .{ .start = "P7\n", .with = "#\n" },
+        .{ .start = "P7\n", .with = "\n" },
+    }) |fill| {
+        @memcpy(file[0..fill.start.len], fill.start);
+        for (file[fill.start.len..], 0..) |*b, i| b.* = fill.with[i % fill.with.len];
+        var r: std.Io.Reader = .fixed(file);
+        var diagnostic: aperture.Diagnostic = .{};
+        try testing.expectError(error.Invalid, pnm.Decoder.init(testing.allocator, &r, .{ .diagnostic = &diagnostic }));
+        try testing.expectEqual(aperture.Diagnostic.Reason.pnm_header, diagnostic.reason);
+        try testing.expectEqual(@as(u64, most), diagnostic.offset.raw());
+        // No byte past the most is read.
+        try testing.expectEqual(@as(usize, 64), r.bufferedLen());
+    }
+
+    // One of exactly so many bytes, and one more.
+    const rest = "\n1 1 255 ";
+    for ([_]usize{ most, most + 1 }) |len| {
+        @memset(file[0..len], 'x');
+        file[0..4].* = "P5 #".*;
+        @memcpy(file[len - rest.len ..][0..rest.len], rest);
+        file[len] = 7;
+        var r: std.Io.Reader = .fixed(file[0 .. len + 1]);
+        const decoded = aperture.decode(testing.allocator, testing.io, &r, .gray8, .{ .format = .pnm });
+        if (len > most) {
+            try testing.expectError(error.Invalid, decoded);
+            continue;
+        }
+        var image = try decoded;
+        defer image.deinit();
+        try testing.expectEqualSlices(u8, &.{7}, image.pixels);
+    }
+}
+
+test "white space among the pixels is not held to the header's length" {
+    const file = try testing.allocator.alloc(u8, (1 << 20) + 64);
+    defer testing.allocator.free(file);
+    @memset(file, ' ');
+    file[0..9].* = "P2 1 1 9 ".*;
+    file[file.len - 1] = '9';
+    try expect(file, 1, 1, .gray8, &.{255});
+}
+
 test "images one after another are read one decoder at a time" {
     var r: std.Io.Reader = .fixed("P5 1 1 255 \x05" ++ "P6 1 1 255 \x06\x07\x08");
     for ([_][]const u8{ &.{5}, &.{ 6, 7, 8 } }) |want| {

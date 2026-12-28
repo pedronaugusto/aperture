@@ -5,9 +5,10 @@
 //! Samples are scaled to all of 8 bits from the maximum the file gives, or to
 //! all of 16 where that passes 255; one above the maximum is refused. A comment
 //! runs from a `#` to its line's end anywhere before the bytes of the pixels,
-//! and reads as that end, as Netpbm's own library reads it. A file may hold
-//! several images one after another: a decoder reads one, and leaves the reader
-//! at the next.
+//! and reads as that end, as Netpbm's own library reads it. A header longer than
+//! 1 MiB, its comments and white space counted, is refused: from a stream one
+//! might never end. A file may hold several images one after another: a decoder
+//! reads one, and leaves the reader at the next.
 
 const std = @import("std");
 const Io = std.Io;
@@ -80,7 +81,7 @@ pub const Codec = struct {
     /// The rest of a P1's to a P6's header: its width, its height and, but
     /// for one of bits, its maximum, with one white space after the last.
     fn anymap(src: *Source, form: Form, channels: u3) plain.CodecError!Codec {
-        const after = try character(src) orelse return src.fail(error.Truncated, .truncated, src.offset);
+        const after = try character(src, .pnm_header) orelse return src.fail(error.Truncated, .truncated, src.offset);
         if (!std.ascii.isWhitespace(after)) return src.fail(error.Invalid, .signature, 0);
         const at = src.offset;
         const width = try number(src, .pnm_header);
@@ -185,7 +186,7 @@ pub const Codec = struct {
         const at = src.offset;
         try src.take(stored);
         for (0..samples) |i| switch (c.form) {
-            .bit_digits => switch (try graphic(src)) {
+            .bit_digits => switch (try graphic(src, .pixel_data)) {
                 '0' => out[i] = 255,
                 '1' => out[i] = 0,
                 else => return src.fail(error.Invalid, .pixel_data, src.offset - 1),
@@ -213,21 +214,36 @@ pub const Codec = struct {
     pub fn end(_: *Codec, _: *Source) plain.RowError!void {}
 };
 
+/// The most bytes of a header, from the file's first to its pixels: far more
+/// than any comment a program writes.
+const max_header = 1 << 20;
+
+/// Refuses a header that goes on past `max_header`.
+fn bounded(src: *const Source) error{Invalid}!void {
+    if (src.offset >= max_header) return src.fail(error.Invalid, .pnm_header, max_header);
+}
+
+/// Where text is read: the header, which is held to a length, or the pixels,
+/// which are as long as the image.
+const Part = enum { pnm_header, pixel_data };
+
 /// The next character, a comment as the end of its line; null at the input's
 /// end.
-fn character(src: *Source) error{ReadFailed}!?u8 {
-    const first = try src.next() orelse return null;
-    if (first != '#') return first;
+fn character(src: *Source, comptime part: Part) error{ ReadFailed, Invalid }!?u8 {
+    var comment = false;
     while (true) {
+        if (part == .pnm_header) try bounded(src);
         const b = try src.next() orelse return null;
-        if (b == '\n' or b == '\r') return b;
+        if (comment) {
+            if (b == '\n' or b == '\r') return b;
+        } else if (b == '#') comment = true else return b;
     }
 }
 
 /// The next character that is no white space.
-fn graphic(src: *Source) Source.Error!u8 {
+fn graphic(src: *Source, comptime part: Part) (Source.Error || error{Invalid})!u8 {
     while (true) {
-        const b = try character(src) orelse return src.fail(error.Truncated, .truncated, src.offset);
+        const b = try character(src, part) orelse return src.fail(error.Truncated, .truncated, src.offset);
         if (!std.ascii.isWhitespace(b)) return b;
     }
 }
@@ -235,8 +251,8 @@ fn graphic(src: *Source) Source.Error!u8 {
 /// A number in decimal and the white space that ends it, one past a u64 as
 /// the most it holds. The input's end ends a number of the pixels too, as the
 /// last of a file edited by hand.
-fn number(src: *Source, part: enum { pnm_header, pixel_data }) (Source.Error || error{Invalid})!u64 {
-    var c = try graphic(src);
+fn number(src: *Source, comptime part: Part) (Source.Error || error{Invalid})!u64 {
+    var c = try graphic(src, part);
     const at = src.offset - 1;
     var n: u64 = 0;
     while (true) {
@@ -245,7 +261,7 @@ fn number(src: *Source, part: enum { pnm_header, pixel_data }) (Source.Error || 
             .pixel_data => src.fail(error.Invalid, .pixel_data, at),
         };
         n = n *| 10 +| (c - '0');
-        c = try character(src) orelse return if (part == .pixel_data) n else src.fail(error.Truncated, .truncated, src.offset);
+        c = try character(src, part) orelse return if (part == .pixel_data) n else src.fail(error.Truncated, .truncated, src.offset);
         if (std.ascii.isWhitespace(c)) return n;
     }
 }
@@ -270,6 +286,7 @@ fn line(src: *Source, buffer: *[max_line]u8) plain.CodecError![]const u8 {
     const at = src.offset;
     var n: usize = 0;
     while (true) {
+        try bounded(src);
         const b = try src.byte();
         if (b == '\n') break;
         if (n < max_line) buffer[n] = b;

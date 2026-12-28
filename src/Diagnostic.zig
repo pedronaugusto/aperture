@@ -110,8 +110,8 @@ pub const Reason = enum {
 
     // PNM.
     /// A width, a height or a maximum that is no number, a maximum of none or
-    /// past 65535, or a PAM's line that names no field, one named before, or
-    /// is longer than any needs.
+    /// past 65535, a PAM's line that names no field, one named before, or is
+    /// longer than any needs, or a header past 1 MiB.
     pnm_header,
     /// A PAM's tuple type aperture does not know (Unsupported), or one whose
     /// samples are not as many as its depth (Invalid).

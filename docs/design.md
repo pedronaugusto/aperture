@@ -125,8 +125,8 @@ nothing.
   counted.
 - **QOI** both ways, its end marker required.
 - **PNM** is P1 to P6 and PAM (P7) for gray and RGB with and without alpha, samples scaled from the file's
-  maximum to all of 8 bits, or of 16 where it passes 255. Several images one after another are read one decoder
-  at a time.
+  maximum to all of 8 bits, or of 16 where it passes 255. A header past 1 MiB is refused, as nothing else would
+  end one that a stream never ends. Several images one after another are read one decoder at a time.
 - **ICO** is a directory of pictures, each a PNG or a BMP without its file header, colours above a one-bit mask.
   The file is read whole, as its pictures may lie in any order. `pictures` lists the directory; `info` and
   `decode` are the largest picture's, the deepest of those, and `decodePicture` gives any. A file whose best
