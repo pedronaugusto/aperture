@@ -542,10 +542,7 @@ pub const Decoder = struct {
 
     /// `row`, the image's width of `native()` pixels, into `dst` in `want`.
     fn convertRow(d: *const Decoder, want: pixel.PixelFormat, row: []const u8, dst: []u8) void {
-        const native_format = d.native();
-        if (want == native_format) @memcpy(dst, row) else for (0..d.header.width.raw()) |x| {
-            pixel.put(want, dst, x, pixel.get(native_format, row, x, d.palette));
-        }
+        pixel.convertRow(want, dst, d.native(), row, d.header.width.raw(), d.palette);
     }
 
     /// After the last row: the stream ends there, its Adler-32 checked;
@@ -836,11 +833,7 @@ pub const Decoder = struct {
         const canvas = frames.view();
         for (0..canvas.height.raw()) |y| {
             if (y % band_rows == 0) try io.checkCancel();
-            const src = canvas.row(y);
-            const dst = out.row(y);
-            if (out.format == .rgba16) @memcpy(dst, src) else for (0..canvas.width.raw()) |x| {
-                pixel.put(out.format, dst, x, pixel.get(.rgba16, src, x, null));
-            }
+            pixel.convertRow(out.format, out.row(y), .rgba16, canvas.row(y), canvas.width.raw(), null);
         }
         return control;
     }

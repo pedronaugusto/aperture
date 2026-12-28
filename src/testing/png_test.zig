@@ -27,7 +27,7 @@ fn randomImage(gpa: std.mem.Allocator, r: std.Random, format: aperture.PixelForm
         },
         3 => @memset(pixels, 0xff),
     }
-    if (format == .rgba8_premultiplied) {
+    if (premultiplied(format)) {
         var i: usize = 0;
         while (i < pixels.len) : (i += 4) pixels[i..][0..4].* = pixel.premultiply(pixels[i..][0..4].*);
     }
@@ -38,6 +38,12 @@ fn randomImage(gpa: std.mem.Allocator, r: std.Random, format: aperture.PixelForm
         palette = p;
     }
     return .{ .gpa = gpa, .width = try .init(w), .height = try .init(h), .format = format, .stride = stride, .pixels = pixels, .palette = palette };
+}
+
+/// Whether a format's colours are multiplied by its alpha: the alpha last,
+/// whichever colour is first, so both are drawn and compared alike.
+fn premultiplied(format: aperture.PixelFormat) bool {
+    return format == .rgba8_premultiplied or format == .bgra8_premultiplied;
 }
 
 fn encoded(gpa: std.mem.Allocator, image: aperture.View, options: aperture.png.EncodeOptions) ![]u8 {
@@ -64,7 +70,7 @@ test "every pixel format round-trips through PNG, reduced or not, in every mode"
             const back = try decoded(gpa, bytes, format, .{});
             try testing.expectEqual(image.width, back.width);
             try testing.expectEqual(image.height, back.height);
-            if (format == .rgba8_premultiplied) {
+            if (premultiplied(format)) {
                 // Straight in the file: a colour of alpha 0 is lost, and the
                 // rest come back within rounding.
                 for (image.pixels, back.pixels, 0..) |a, b, i| {

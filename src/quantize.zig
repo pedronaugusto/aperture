@@ -48,10 +48,6 @@ fn entryOf(c: [4]f32) [4]u8 {
     return out;
 }
 
-fn eightBit(v: pixel.Rgba16) [4]u8 {
-    return .{ pixel.narrow(v[0]), pixel.narrow(v[1]), pixel.narrow(v[2]), pixel.narrow(v[3]) };
-}
-
 /// `src` as an `indexed8` image of at most `options.colours` entries,
 /// allocated from `gpa`.
 pub fn quantize(gpa: Allocator, src: Image.View, options: Options) Error!Image {
@@ -60,7 +56,7 @@ pub fn quantize(gpa: Allocator, src: Image.View, options: Options) Error!Image {
     for (0..src.height.raw()) |y| {
         const row = src.row(y);
         for (0..src.width.raw()) |x| {
-            const g = try counts.getOrPut(gpa, std.mem.readInt(u32, &eightBit(pixel.get(src.format, row, x, src.palette)), .little));
+            const g = try counts.getOrPut(gpa, std.mem.readInt(u32, &pixel.narrowed(pixel.get(src.format, row, x, src.palette)), .little));
             if (!g.found_existing) g.value_ptr.* = 0;
             g.value_ptr.* += 1;
         }
@@ -108,7 +104,7 @@ fn own(src: Image.View, dst: Image.Mutable, counts: *const std.array_hash_map.Au
     for (0..src.height.raw()) |y| {
         const row = src.row(y);
         for (dst.row(y), 0..) |*o, x| {
-            const key = std.mem.readInt(u32, &eightBit(pixel.get(src.format, row, x, src.palette)), .little);
+            const key = std.mem.readInt(u32, &pixel.narrowed(pixel.get(src.format, row, x, src.palette)), .little);
             o.* = @intCast(counts.getIndex(key) orelse aegis.assert.never("every pixel's colour is counted"));
         }
     }
@@ -245,7 +241,7 @@ fn map(gpa: Allocator, src: Image.View, dst: Image.Mutable, centres: []const [4]
         const row = src.row(y);
         const out = dst.row(y);
         for (out, 0..) |*o, x| {
-            const c8 = eightBit(pixel.get(src.format, row, x, src.palette));
+            const c8 = pixel.narrowed(pixel.get(src.format, row, x, src.palette));
             if (last_colour == null or !std.mem.eql(u8, &last_colour.?, &c8)) {
                 last = near.find(premul(c8), last);
                 last_colour = c8;
@@ -275,7 +271,7 @@ fn diffuse(gpa: Allocator, src: Image.View, dst: Image.Mutable, centres: []const
         const back = y % 2 == 1;
         for (0..w) |i| {
             const x = if (back) w - 1 - i else i;
-            const c = premul(eightBit(pixel.get(src.format, row, x, src.palette)));
+            const c = premul(pixel.narrowed(pixel.get(src.format, row, x, src.palette)));
             var want: [4]f32 = undefined;
             for (0..4) |k| want[k] = std.math.clamp(c[k] + this[x + 1][k], 0, 255);
             const idx = near.find(want, last);

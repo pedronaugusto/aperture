@@ -4,8 +4,9 @@ const aegis = @import("aegis");
 
 /// How a pixel's samples are laid out in memory: channels in the order
 /// named, 8-bit samples one byte each, 16-bit samples little-endian.
-/// Alpha is straight (not premultiplied) except in `rgba8_premultiplied`.
-/// `indexed8` is one byte per pixel into the image's palette.
+/// Alpha is straight (not premultiplied) except in the two named so.
+/// `indexed8` is one byte per pixel into the image's palette. The two that
+/// start with blue are what most windows' surfaces take.
 pub const PixelFormat = enum {
     gray8,
     gray16,
@@ -16,6 +17,8 @@ pub const PixelFormat = enum {
     rgba8,
     rgba16,
     rgba8_premultiplied,
+    bgra8,
+    bgra8_premultiplied,
     indexed8,
 
     /// Bytes one pixel takes.
@@ -24,7 +27,7 @@ pub const PixelFormat = enum {
             .gray8, .indexed8 => 1,
             .gray16, .graya8 => 2,
             .rgb8 => 3,
-            .graya16, .rgba8, .rgba8_premultiplied => 4,
+            .graya16, .rgba8, .rgba8_premultiplied, .bgra8, .bgra8_premultiplied => 4,
             .rgb16 => 6,
             .rgba16 => 8,
         };
@@ -33,8 +36,16 @@ pub const PixelFormat = enum {
     /// Whether the format carries alpha (a palette may, too).
     pub fn hasAlpha(f: PixelFormat) bool {
         return switch (f) {
-            .graya8, .graya16, .rgba8, .rgba16, .rgba8_premultiplied => true,
+            .graya8, .graya16, .rgba8, .rgba16, .rgba8_premultiplied, .bgra8, .bgra8_premultiplied => true,
             .gray8, .gray16, .rgb8, .rgb16, .indexed8 => false,
+        };
+    }
+
+    /// Whether the format holds colour, not gray alone.
+    pub fn hasColour(f: PixelFormat) bool {
+        return switch (f) {
+            .gray8, .gray16, .graya8, .graya16 => false,
+            else => true,
         };
     }
 
@@ -91,6 +102,8 @@ pub fn get(format: PixelFormat, row: []const u8, x: usize, palette: ?[]const [4]
         .rgba8 => .{ widen(p[0]), widen(p[1]), widen(p[2]), widen(p[3]) },
         .rgba16 => .{ le(p[0..2]), le(p[2..4]), le(p[4..6]), le(p[6..8]) },
         .rgba8_premultiplied => unpremultiply(p[0..4].*),
+        .bgra8 => .{ widen(p[2]), widen(p[1]), widen(p[0]), widen(p[3]) },
+        .bgra8_premultiplied => unpremultiply(swapped(p[0..4].*)),
         .indexed8 => blk: {
             const entries = palette orelse aegis.assert.never("an indexed image carries its palette");
             // A palette shorter than the index is the decoder's to refuse;
@@ -127,9 +140,43 @@ pub fn put(format: PixelFormat, row: []u8, x: usize, v: Rgba16) void {
             p[i] = narrow(v[i]);
         },
         .rgba16 => for (0..4) |i| putLe(p[i * 2 ..][0..2], v[i]),
-        .rgba8_premultiplied => p[0..4].* = premultiply(.{ narrow(v[0]), narrow(v[1]), narrow(v[2]), narrow(v[3]) }),
+        .rgba8_premultiplied => p[0..4].* = premultiply(narrowed(v)),
+        .bgra8 => p[0..4].* = swapped(narrowed(v)),
+        .bgra8_premultiplied => p[0..4].* = swapped(premultiply(narrowed(v))),
         .indexed8 => aegis.assert.never("indexed output is quantize's, never a pixel write"),
     }
+}
+
+/// The first `width` pixels of `src`, a row in `from` (with `palette` for
+/// `indexed8`), into `dst` in `to`: each as `put` writes what `get` reads.
+pub fn convertRow(to: PixelFormat, dst: []u8, from: PixelFormat, src: []const u8, width: usize, palette: ?[]const [4]u8) void {
+    if (to == from) {
+        const n = width * to.bytes();
+        @memcpy(dst[0..n], src[0..n]);
+    } else if (reordered(to, from)) {
+        for (0..width) |x| dst[x * 4 ..][0..4].* = swapped(src[x * 4 ..][0..4].*);
+    } else for (0..width) |x| put(to, dst, x, get(from, src, x, palette));
+}
+
+/// Whether two formats differ in the order of their channels alone.
+fn reordered(a: PixelFormat, b: PixelFormat) bool {
+    return switch (a) {
+        .rgba8 => b == .bgra8,
+        .bgra8 => b == .rgba8,
+        .rgba8_premultiplied => b == .bgra8_premultiplied,
+        .bgra8_premultiplied => b == .rgba8_premultiplied,
+        else => false,
+    };
+}
+
+/// RGBA from BGRA, or BGRA from RGBA.
+fn swapped(c: [4]u8) [4]u8 {
+    return .{ c[2], c[1], c[0], c[3] };
+}
+
+/// A pixel's samples narrowed to 8 bits.
+pub fn narrowed(v: Rgba16) [4]u8 {
+    return .{ narrow(v[0]), narrow(v[1]), narrow(v[2]), narrow(v[3]) };
 }
 
 /// Straight 8-bit RGBA to premultiplied, each colour rounded to nearest.
@@ -172,6 +219,27 @@ test "8 and 16 bits: widening is exact and narrowing rounds to nearest" {
     try testing.expectEqual(@as(u8, 0), narrow(128));
     try testing.expectEqual(@as(u8, 1), narrow(129));
     try testing.expectEqual(@as(u8, 255), narrow(65535));
+}
+
+test "BGRA is RGBA with blue first, straight and premultiplied, by every way a row is converted" {
+    const testing = @import("std").testing;
+    const straight = [_]u8{ 255, 128, 0, 128, 10, 20, 30, 255 };
+    var out: [8]u8 = undefined;
+    convertRow(.bgra8, &out, .rgba8, &straight, 2, null);
+    try testing.expectEqualSlices(u8, &.{ 0, 128, 255, 128, 30, 20, 10, 255 }, &out);
+    var back: [8]u8 = undefined;
+    convertRow(.rgba8, &back, .bgra8, &out, 2, null);
+    try testing.expectEqualSlices(u8, &straight, &back);
+    // Premultiplied: 255 by 128 of 255 is 128, 128 by it 64.
+    convertRow(.bgra8_premultiplied, &out, .rgba8, &straight, 2, null);
+    try testing.expectEqualSlices(u8, &.{ 0, 64, 128, 128, 30, 20, 10, 255 }, &out);
+    convertRow(.rgba8_premultiplied, &back, .bgra8_premultiplied, &out, 2, null);
+    try testing.expectEqualSlices(u8, &.{ 128, 64, 0, 128, 10, 20, 30, 255 }, &back);
+    try testing.expectEqual(get(.rgba8_premultiplied, &back, 0, null), get(.bgra8_premultiplied, &out, 0, null));
+    // An opaque format's pixels are opaque, and only as many as asked for are written.
+    @memset(&out, 7);
+    convertRow(.bgra8, &out, .rgb8, &.{ 1, 2, 3, 4, 5, 6 }, 1, null);
+    try testing.expectEqualSlices(u8, &.{ 3, 2, 1, 255, 7, 7, 7, 7 }, &out);
 }
 
 test "premultiplying and back keeps an opaque colour and zeroes a clear one" {

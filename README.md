@@ -80,7 +80,7 @@ read; each is charged before it is spent, so an image that asks for more is `Too
 pixels are allocated. A file refused has its reason and offset in `Diagnostic`.
 
 Pixel formats lay channels out in the order named, 8-bit samples a byte each and 16-bit
-samples little-endian. Conversion widens 8-bit samples exactly (×257), narrows 16-bit ones to
+samples little-endian; `bgra8` and `bgra8_premultiplied` are what most windows' surfaces take. Conversion widens 8-bit samples exactly (×257), narrows 16-bit ones to
 nearest, turns colour to gray by BT.601 luma, and premultiplies alpha both ways with rounding.
 aperture assumes sRGB and hands an ICC profile to the caller.
 

@@ -44,8 +44,8 @@ pub fn convert(dst: Image.Mutable, src: Image.View, options: Options) Error!void
     for (0..src.height.raw()) |y| {
         const s = src.row(y);
         const d = dst.row(y);
-        if (plain and dst.format == src.format) {
-            @memcpy(d, s);
+        if (plain) {
+            pixel.convertRow(dst.format, d, src.format, s, src.width.raw(), src.palette);
             continue;
         }
         for (0..src.width.raw()) |x| {

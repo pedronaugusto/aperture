@@ -52,7 +52,7 @@ fn image(case: *Case, format: aperture.PixelFormat, w: u32, h: u32) !aperture.Im
             for (0..px.len / bpp) |i| @memcpy(px[i * bpp ..][0..bpp], few[r.uintLessThan(usize, 5) * bpp ..][0..bpp]);
         },
     }
-    if (format == .rgba8_premultiplied) {
+    if (premultiplied(format)) {
         var i: usize = 0;
         while (i < px.len) : (i += 4) px[i..][0..4].* = pixel.premultiply(px[i..][0..4].*);
     }
@@ -65,6 +65,12 @@ fn image(case: *Case, format: aperture.PixelFormat, w: u32, h: u32) !aperture.Im
     const out: aperture.Image = .{ .gpa = case.gpa, .width = try .init(w), .height = try .init(h), .format = format, .stride = stride, .pixels = px, .palette = palette };
     if (format != .indexed8 and gen.boolean(s)) boundary(case, out, r);
     return out;
+}
+
+/// Whether a format's colours are multiplied by its alpha: the alpha last,
+/// whichever colour is first, so both are drawn and compared alike.
+fn premultiplied(format: aperture.PixelFormat) bool {
+    return format == .rgba8_premultiplied or format == .bgra8_premultiplied;
 }
 
 /// On the edge of every reduction: each pixel gray, opaque and of 8-bit
@@ -104,7 +110,7 @@ fn expectSamePixels(src: aperture.View, back: aperture.View) !void {
     for (0..src.height.raw()) |y| {
         const a = src.row(y);
         const b = back.row(y);
-        if (src.format != .rgba8_premultiplied) {
+        if (!premultiplied(src.format)) {
             try testing.expectEqualSlices(u8, a, b);
             continue;
         }

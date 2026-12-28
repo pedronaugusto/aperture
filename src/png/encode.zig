@@ -79,10 +79,7 @@ fn targetOf(gpa: Allocator, image: Image.View, reduce: bool, palette_out: *std.A
         return .{ .colour = .palette, .depth = if (reduce) indexDepth(@max(p.len, indexCount(image))) else 8, .palette = p };
     }
     var alpha = f.hasAlpha();
-    var colour = switch (f) {
-        .gray8, .gray16, .graya8, .graya16 => false,
-        else => true,
-    };
+    var colour = f.hasColour();
     var wide = f.wide();
     if (!reduce) return .{ .colour = colourOf(colour, alpha), .depth = if (wide) 16 else 8 };
 
@@ -105,7 +102,7 @@ fn targetOf(gpa: Allocator, image: Image.View, reduce: bool, palette_out: *std.A
             for (v) |sample| if (sample % 257 != 0) {
                 narrow_all = false;
             };
-            const c8: [4]u8 = .{ pixel.narrow(v[0]), pixel.narrow(v[1]), pixel.narrow(v[2]), pixel.narrow(v[3]) };
+            const c8 = pixel.narrowed(v);
             const exact: u5 = if (c8[0] % 255 == 0) 1 else if (c8[0] % 85 == 0) 2 else if (c8[0] % 17 == 0) 4 else 8;
             gray_depth = @max(gray_depth, exact);
             if (!many) {
@@ -410,8 +407,7 @@ fn packRow(image: Image.View, y: usize, t: *const Target, out: []u8) void {
     for (0..image.width.raw()) |x| {
         if (t.colour == .palette) {
             const i: u8 = if (image.format == .indexed8) row[x] else blk: {
-                const v = pixel.get(image.format, row, x, image.palette);
-                const c8: [4]u8 = .{ pixel.narrow(v[0]), pixel.narrow(v[1]), pixel.narrow(v[2]), pixel.narrow(v[3]) };
+                const c8 = pixel.narrowed(pixel.get(image.format, row, x, image.palette));
                 break :blk t.index.get(key(c8)) orelse aegis.assert.never("every colour of the image is in its palette");
             };
             bits.put(i, t.depth);

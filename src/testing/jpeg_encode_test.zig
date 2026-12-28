@@ -233,6 +233,7 @@ fn formats(_: void, case: *shakedown.Case) !void {
         .{ .format = .rgb8, .gray = false },   .{ .format = .rgba8, .gray = false },    .{ .format = .rgb16, .gray = false },
         .{ .format = .rgba16, .gray = false }, .{ .format = .indexed8, .gray = false }, .{ .format = .gray8, .gray = true },
         .{ .format = .gray16, .gray = true },  .{ .format = .graya8, .gray = true },    .{ .format = .graya16, .gray = true },
+        .{ .format = .bgra8, .gray = false },
     };
     var want: [2]?[]u8 = .{ null, null };
     for (variants) |v| {
@@ -244,6 +245,7 @@ fn formats(_: void, case: *shakedown.Case) !void {
             switch (v.format) {
                 .indexed8 => p[0] = index[i],
                 .rgb8, .rgba8 => @memcpy(p, e[0..bytes]),
+                .bgra8 => p[0..4].* = .{ e[2], e[1], e[0], e[3] },
                 .gray8, .graya8 => {
                     p[0] = e[0];
                     if (bytes == 2) p[1] = e[3];

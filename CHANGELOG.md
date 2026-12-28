@@ -5,8 +5,15 @@ All notable changes to aperture are documented here. The format follows
 
 ## [Unreleased]
 
+### Breaking
+
+- `PixelFormat` has two members more, `bgra8` and `bgra8_premultiplied`: a `switch` over it that names every member names
+  these too.
+
 ### Added
 
+- `PixelFormat.bgra8` and `bgra8_premultiplied`, blue first, as most windows' surfaces take their pixels: decoded to,
+  converted, scaled and encoded from as any other. `PixelFormat.hasColour` tells colour from gray.
 - `View.crop` and `Mutable.crop`: the part of an image in a rectangle (`Rect`), borrowed from the same pixels. A rectangle
   that is empty or reaches past the image is `OutOfBounds`.
 

@@ -239,7 +239,7 @@ pub const Decoder = struct {
             for (0..f.width) |j| {
                 const x = f.x + j;
                 const src = rgba[4 * (i * f.width + j) ..][0..4].*;
-                const v = if (f.blend and !key and src[3] != 255 and !cleared(a.last, x, y)) blend(src, narrow(pixel.get(.rgba16, row, x, null))) else src;
+                const v = if (f.blend and !key and src[3] != 255 and !cleared(a.last, x, y)) blend(src, pixel.narrowed(pixel.get(.rgba16, row, x, null))) else src;
                 pixel.put(.rgba16, row, x, .{ pixel.widen(v[0]), pixel.widen(v[1]), pixel.widen(v[2]), pixel.widen(v[3]) });
             }
         }
@@ -248,11 +248,7 @@ pub const Decoder = struct {
         const canvas = frames.view();
         for (0..d.height.raw()) |y| {
             if (y % band_rows == 0) try io.checkCancel();
-            const src = canvas.row(y);
-            const dst = out.row(y);
-            if (out.format == .rgba16) @memcpy(dst, src) else for (0..d.width.raw()) |x| {
-                pixel.put(out.format, dst, x, pixel.get(.rgba16, src, x, null));
-            }
+            pixel.convertRow(out.format, out.row(y), .rgba16, canvas.row(y), d.width.raw(), null);
         }
         return .{
             .rect = rect,
@@ -292,11 +288,7 @@ pub const Decoder = struct {
         try d.decodeInto(io, &budget, c, rgba);
         for (0..h) |y| {
             if (y % band_rows == 0) try io.checkCancel();
-            const row = out.row(y);
-            for (0..w) |x| {
-                const p = rgba[4 * (y * w + x) ..][0..4];
-                pixel.put(out.format, row, x, .{ pixel.widen(p[0]), pixel.widen(p[1]), pixel.widen(p[2]), pixel.widen(p[3]) });
-            }
+            pixel.convertRow(out.format, out.row(y), .rgba8, rgba[4 * y * w ..], w, null);
         }
         return .{ .rect = .{ .x = 0, .y = 0, .width = w, .height = h }, .delay = .{ .num = 0, .den = 1000 }, .dispose = .none, .blend = .source };
     }
@@ -366,10 +358,6 @@ fn cleared(last: ?Last, x: usize, y: usize) bool {
     const l = last orelse return false;
     const r = l.rect;
     return l.background and x >= r.x and x < r.x + r.width and y >= r.y and y < r.y + r.height;
-}
-
-fn narrow(c: pixel.Rgba16) [4]u8 {
-    return .{ pixel.narrow(c[0]), pixel.narrow(c[1]), pixel.narrow(c[2]), pixel.narrow(c[3]) };
 }
 
 /// libwebp's BlendPixelNonPremult: `src` over `dst`, alpha straight, the

@@ -73,10 +73,7 @@ pub const Component = struct {
 pub fn encode(gpa: Allocator, writer: *Io.Writer, image: Image.View, options: Options) Error!void {
     const w = (Side.init(image.width.raw()) catch return error.TooLarge).widen(u32);
     const h = (Side.init(image.height.raw()) catch return error.TooLarge).widen(u32);
-    const gray = switch (image.format) {
-        .gray8, .gray16, .graya8, .graya16 => true,
-        else => false,
-    };
+    const gray = !image.format.hasColour();
     const halved = !gray and options.subsampling == .@"4:2:0";
     var all = [3]Component{
         .{ .id = 1, .h = if (halved) 2 else 1, .v = if (halved) 2 else 1, .table = 0 },
