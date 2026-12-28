@@ -134,11 +134,13 @@ test {
     _ = jpeg;
     _ = webp;
     _ = Image;
+    _ = Info;
     _ = resize_;
     _ = quantize_;
     _ = Frames;
     _ = convert_;
     _ = orient_;
     _ = @import("exif.zig");
+    _ = @import("icc.zig");
     _ = @import("extent.zig");
 }

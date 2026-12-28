@@ -38,6 +38,9 @@ pub fn main(init: std.process.Init) !void {
     const printed = if (info.density) |density| density.in(.inch) else null;
     if (printed != null or info.orientation != .normal) return error.RoundTrip;
 
+    // Written again as a JPEG, with its own profile and density.
+    try aperture.jpeg.encode(gpa, &file.writer, image.view(), .{ .icc = info.icc, .density = info.density });
+
     // A part of the image, written alone.
     const part = try image.view().crop(.{ .x = 1, .y = 0, .width = 2, .height = 2 });
     try aperture.png.encode(gpa, &file.writer, part, .{});

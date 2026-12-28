@@ -80,6 +80,13 @@ const info = decoder.info();
 const printed = if (info.density) |density| density.in(.inch) else null;
 ```
 
+Write a picture again with its own profile and density. A profile is for the pixels it came with: one
+for another colour space than theirs is `UnsupportedProfile`.
+
+```zig
+try aperture.jpeg.encode(gpa, &file.writer, image.view(), .{ .icc = info.icc, .density = info.density });
+```
+
 ## Design
 
 A decoder reads the header first (`Decoder.init`, then `info`): the dimensions, the native

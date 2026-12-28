@@ -1,7 +1,7 @@
 //! PNG both ways: every colour type and bit depth, Adam7 read, palette and
 //! transparency (tRNS), 16-bit samples, every filter; the ICC profile handed
 //! on. Writing picks each row's filter and, by default, the smallest
-//! lossless colour type.
+//! lossless colour type, with a profile and a density where they are given.
 
 const decode_ = @import("png/decode.zig");
 const encode_ = @import("png/encode.zig");
@@ -23,6 +23,8 @@ pub const Animation = decode_.Animation;
 pub const EncodeOptions = encode_.Options;
 pub const EncodeMode = encode_.Mode;
 pub const EncodeError = encode_.Error;
+/// What an `Encoder` can fail with once it is made.
+pub const EncodeRowsError = encode_.RowsError;
 /// Write a whole image as a PNG.
 pub const encode = encode_.encode;
 /// Write a PNG row by row.

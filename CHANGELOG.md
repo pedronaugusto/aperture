@@ -9,9 +9,15 @@ All notable changes to aperture are documented here. The format follows
 
 - `PixelFormat` has two members more, `bgra8` and `bgra8_premultiplied`: a `switch` over it that names every member names
   these too.
+- `png.EncodeError` and `jpeg.EncodeError` have two members more, `UnsupportedProfile` and `UnsupportedDensity`: a `switch`
+  over either that names every member names these too. `png.Encoder.writeRows` and `finish` cannot fail with them, and
+  return `png.EncodeRowsError`.
 
 ### Added
 
+- `png.EncodeOptions` and `jpeg.EncodeOptions` take `icc` and `density`, as `Info` gives them: an ICC profile and the
+  pixels to a length, written into the file. A profile that is not whole, or not for the pixels' colour space, is
+  refused, as is a density the format has no field for.
 - `Info.density`, `Info.exif` and `Info.colour`: a PNG's, a JPEG's or a WebP's pixels to an inch, a centimetre or a metre
   (`Density`), its EXIF block, and what a PNG's chunks say of its samples (cICP, sRGB, gAMA and cHRM), handed on and
   applied to nothing. `Density.in` gives a density in another unit.

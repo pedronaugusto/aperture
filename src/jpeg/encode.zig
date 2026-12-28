@@ -22,6 +22,8 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const pixel = @import("../pixel.zig");
 const Image = @import("../Image.zig");
+const Info = @import("../Info.zig");
+const icc = @import("../icc.zig");
 const markers = @import("markers.zig");
 const fdct = @import("fdct.zig");
 const entropy = @import("entropy.zig");
@@ -40,6 +42,13 @@ pub const Options = struct {
     /// Progressive scans (libjpeg's jpeg_simple_progression), each with
     /// its own optimized tables.
     progressive: bool = false,
+    /// The ICC profile of the pixels, as `Info.icc` gives a file's, written as
+    /// libjpeg's jpeg_write_icc_profile writes it.
+    icc: ?[]const u8 = null,
+    /// The pixels to a length, or the shape of one, in JFIF's header: to the
+    /// inch or the centimetre as given, and one to the metre to whichever of
+    /// the two holds it whole, else to the nearest whole one to the inch.
+    density: ?Info.Density = null,
 };
 
 pub const Error = error{
@@ -49,7 +58,70 @@ pub const Error = error{
     /// (and aperture's decoder); or so large that its symbols' counts pass
     /// what libjpeg's optimal tables take.
     TooLarge,
+    /// `icc` is no whole ICC profile, not one of the pixels' colour space (RGB,
+    /// or gray for a gray format), or longer than the 255 segments JPEG gives
+    /// it.
+    UnsupportedProfile,
+    /// `density` comes to no pixel to the unit, or to more than the 65535
+    /// JFIF's field holds.
+    UnsupportedDensity,
 };
+
+/// JFIF's three fields of density.
+const Density = struct {
+    unit: u8,
+    x: u16,
+    y: u16,
+
+    fn of(given: ?Info.Density) error{UnsupportedDensity}!Density {
+        // Square pixels and no length, as libjpeg writes it.
+        const d = given orelse return .{ .unit = 0, .x = 1, .y = 1 };
+        const across = d.x.raw();
+        const down = d.y.raw();
+        const units: []const Info.Density.Unit = switch (d.unit) {
+            .aspect => &.{.aspect},
+            // A centimetre has fewer pixels than an inch, so may hold what
+            // an inch does not; never the other way round.
+            .inch => &.{ .inch, .centimetre },
+            .centimetre => &.{.centimetre},
+            .metre => if (across % 100 == 0 and down % 100 == 0) &.{.centimetre} else &.{ .inch, .centimetre },
+        };
+        for (units) |unit| {
+            const in = d.in(unit) orelse continue;
+            return .{
+                .unit = switch (unit) {
+                    .aspect => 0,
+                    .inch => 1,
+                    .centimetre => 2,
+                    .metre => aegis.assert.never("JFIF has no metre"),
+                },
+                .x = std.math.cast(u16, in.x.raw()) orelse continue,
+                .y = std.math.cast(u16, in.y.raw()) orelse continue,
+            };
+        }
+        return error.UnsupportedDensity;
+    }
+};
+
+/// What an APP2 segment holds before its part of the profile: this, the
+/// part's number from 1, and how many there are (ICC.1:2022, B.4).
+const icc_tag = "ICC_PROFILE\x00";
+/// The most of a profile a segment holds: 65535 bytes, less its length, the
+/// tag and the two numbers.
+const icc_part = 65535 - 2 - icc_tag.len - 2;
+
+/// The profile in as many APP2 segments as it takes.
+fn writeProfile(writer: *Io.Writer, profile: []const u8) error{WriteFailed}!void {
+    const parts: u8 = @intCast((profile.len + icc_part - 1) / icc_part);
+    for (0..parts) |i| {
+        const part = profile[i * icc_part ..][0..@min(icc_part, profile.len - i * icc_part)];
+        try writer.writeAll(&.{ 0xff, 0xe2 });
+        try writer.writeInt(u16, @intCast(2 + icc_tag.len + 2 + part.len), .big);
+        try writer.writeAll(icc_tag);
+        try writer.writeAll(&.{ @as(u8, @intCast(i + 1)), parts });
+        try writer.writeAll(part);
+    }
+}
 
 /// A side of a JPEG in pixels, within which no count of its blocks or samples here passes a u32.
 const Side = aegis.int.Ranged(u32, 1, markers.max_side);
@@ -73,6 +145,10 @@ pub const Component = struct {
 pub fn encode(gpa: Allocator, writer: *Io.Writer, image: Image.View, options: Options) Error!void {
     const w = (Side.init(image.width.raw()) catch return error.TooLarge).widen(u32);
     const h = (Side.init(image.height.raw()) catch return error.TooLarge).widen(u32);
+    const density: Density = try .of(options.density);
+    if (options.icc) |profile| {
+        if (!icc.suits(profile, image.format) or profile.len > 255 * icc_part) return error.UnsupportedProfile;
+    }
     const gray = !image.format.hasColour();
     const halved = !gray and options.subsampling == .@"4:2:0";
     var all = [3]Component{
@@ -107,8 +183,12 @@ pub fn encode(gpa: Allocator, writer: *Io.Writer, image: Image.View, options: Op
         }
     }
 
-    // SOI, JFIF 1.01 with a square pixel aspect and no thumbnail.
-    try writer.writeAll(&.{ 0xff, 0xd8, 0xff, 0xe0, 0, 16, 'J', 'F', 'I', 'F', 0, 1, 1, 0, 0, 1, 0, 1, 0, 0 });
+    // SOI, JFIF 1.01 with its density and no thumbnail.
+    try writer.writeAll(&.{ 0xff, 0xd8, 0xff, 0xe0, 0, 16, 'J', 'F', 'I', 'F', 0, 1, 1, density.unit });
+    try writer.writeInt(u16, density.x, .big);
+    try writer.writeInt(u16, density.y, .big);
+    try writer.writeAll(&.{ 0, 0 });
+    if (options.icc) |profile| try writeProfile(writer, profile);
     // DQT, each table once, in zigzag order.
     for (comps, 0..) |c, ci| {
         if (ci > 0 and c.table == comps[ci - 1].table) continue;
