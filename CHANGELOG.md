@@ -7,12 +7,12 @@ All notable changes to aperture are documented here. The format follows
 
 ### Breaking
 
-- `Info.Format` and `Diagnostic.Reason` have members more, for the formats added: a `switch` over either that names every
-  member names these too.
-- `PixelFormat` has two members more, `bgra8` and `bgra8_premultiplied`: a `switch` over it that names every member names
+- `aperture.Format`, which is `Info.Format`, and `Diagnostic.Reason` have members more, for the formats added: a `switch`
+  over either that names every member names these too.
+- `Image.PixelFormat` has two members more, `bgra8` and `bgra8_premultiplied`: a `switch` over it that names every member names
   these too.
-- `png.EncodeError` and `jpeg.EncodeError` have two members more, `UnsupportedProfile` and `UnsupportedDensity`: a `switch`
-  over either that names every member names these too. `png.Encoder.writeRows` and `png.Encoder.finish` cannot fail
+- `png.EncodeError` and `jpeg.EncodeError` have two members more, `UnsupportedProfile` and `UnsupportedDensity`, which
+  `png.encode`, `png.Encoder.init` and `jpeg.encode` give: a `switch` over either that names every member names these too. `png.Encoder.writeRows` and `png.Encoder.finish` cannot fail
   with them: the first returns `png.EncodeRowsError`, the second `png.Encoder.FinishError`.
 - `png.Decoder.orientation` and `jpeg.Decoder.orientation` are gone: read `png.Decoder.info().orientation` and
   `jpeg.Decoder.info().orientation`, which give the same.
