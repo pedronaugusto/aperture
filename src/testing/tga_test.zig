@@ -71,8 +71,24 @@ test "true colour of each depth, blue first, alpha of 32 bits always and of 16 w
     h.depth = 16;
     try expect(.{ .head = h, .rest = "\x01\x7e", .native = .rgb8, .pixels = &.{ 255, 132, 8 } });
     h.descriptor = 1;
-    try expect(.{ .head = h, .rest = "\x01\x7e", .native = .rgba8, .pixels = &.{ 255, 132, 8, 0 } });
-    try expect(.{ .head = h, .rest = "\x01\xfe", .native = .rgba8, .pixels = &.{ 255, 132, 8, 255 } });
+    h.width = 2;
+    try expect(.{ .head = h, .rest = "\x01\x7e\x01\xfe", .native = .rgba8, .pixels = &.{ 255, 132, 8, 0, 255, 132, 8, 255 } });
+}
+
+test "alpha that is zero throughout is none where the descriptor counts none, and in 16 bits" {
+    var h: Head = .{ .kind = 2, .width = 1, .height = 2, .depth = 32 };
+    try expect(.{ .head = h, .rest = "\x01\x02\x03\x00\x04\x05\x06\x00", .native = .rgba8, .pixels = &.{ 6, 5, 4, 255, 3, 2, 1, 255 } });
+    try expect(.{ .head = h, .rest = "\x01\x02\x03\x00\x04\x05\x06\x07", .native = .rgba8, .pixels = &.{ 6, 5, 4, 7, 3, 2, 1, 0 } });
+    h.descriptor = 8;
+    try expect(.{ .head = h, .rest = "\x01\x02\x03\x00\x04\x05\x06\x00", .native = .rgba8, .pixels = &.{ 6, 5, 4, 0, 3, 2, 1, 0 } });
+    h.depth = 16;
+    h.descriptor = 1;
+    try expect(.{ .head = h, .rest = "\x01\x7e\x01\x7e", .native = .rgba8, .pixels = &.{ 255, 132, 8, 255, 255, 132, 8, 255 } });
+    // A map's colours as pixels are, all of them together.
+    h = .{ .map = 1, .kind = 1, .len = 2, .map_depth = 32, .width = 2, .height = 1, .depth = 8 };
+    try expect(.{ .head = h, .rest = "\x01\x02\x03\x00\x04\x05\x06\x00" ++ "\x00\x01", .native = .indexed8, .pixels = &.{ 3, 2, 1, 255, 6, 5, 4, 255 } });
+    h.descriptor = 8;
+    try expect(.{ .head = h, .rest = "\x01\x02\x03\x00\x04\x05\x06\x00" ++ "\x00\x01", .native = .indexed8, .pixels = &.{ 3, 2, 1, 0, 6, 5, 4, 0 } });
 }
 
 test "rows from any corner come out top down and left to right" {
@@ -106,7 +122,8 @@ test "a colour map's entries have alpha as pixels of their depth do" {
     h.descriptor = 0;
     try expect(.{ .head = h, .rest = "\x01\x7e" ++ "\x00", .native = .indexed8, .pixels = &.{ 255, 132, 8, 255 } });
     h.descriptor = 1;
-    try expect(.{ .head = h, .rest = "\x01\x7e" ++ "\x00", .native = .indexed8, .pixels = &.{ 255, 132, 8, 0 } });
+    h.len = 2;
+    try expect(.{ .head = h, .rest = "\x01\x7e\x01\xfe" ++ "\x00", .native = .indexed8, .pixels = &.{ 255, 132, 8, 0 } });
 }
 
 test "a caller who knows a fourth byte means nothing decodes to a format without alpha" {

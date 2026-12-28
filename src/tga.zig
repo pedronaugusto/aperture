@@ -12,6 +12,9 @@
 //! count at none, and other decoders take the byte all the same. A caller who
 //! knows that it means nothing decodes to a format without alpha, as `rgb8`.
 //! The top bit of a colour of 16 is alpha only where the descriptor counts it.
+//! Where other decoders would not see a clear image, one of either that is zero
+//! throughout is no alpha, and the image opaque: a byte nothing counts, and the
+//! bit of 16 even where it is counted.
 //! What a version 2 file says of either past its pixels, a decoder does not see.
 //! The reader is left after the pixels.
 
@@ -106,6 +109,12 @@ pub const Codec = struct {
         return depth == 32 or (depth == 16 and attributes);
     }
 
+    /// Whether alpha of `depth` bits' colours that is zero throughout is none: a
+    /// byte the descriptor does not count, or the one bit of 16.
+    fn zeroIsNone(depth: u8, attributes: bool) bool {
+        return depth == 16 or !attributes;
+    }
+
     const Map = struct { first: u16, len: u16, depth: u8 };
 
     /// The colour map: `len` entries, the first for index `first`. One beside
@@ -118,15 +127,21 @@ pub const Codec = struct {
             else => return src.fail(error.Invalid, .tga_map, 3),
         };
         if (c.kind != .mapped) return src.skip(@as(u64, map.len) * entry_len);
+        const has_alpha = hasAlpha(map.depth, attributes);
+        var clear = has_alpha and zeroIsNone(map.depth, attributes);
         for (0..map.len) |i| {
             var b: [4]u8 = undefined;
             try src.take(b[0..entry_len]);
             // Past the 256 an index of 8 bits reaches, none asks for it.
             const at = map.first + i;
             if (at >= c.colours.len) continue;
-            c.colours[at] = colourOf(b[0..entry_len], hasAlpha(map.depth, attributes));
+            c.colours[at] = colourOf(b[0..entry_len], has_alpha);
+            if (c.colours[at][3] != 0) clear = false;
             c.count = at + 1;
         }
+        if (clear) for (&c.colours) |*colour| {
+            colour[3] = 255;
+        };
     }
 
     pub fn header(c: *const Codec) plain.Header {
@@ -142,6 +157,7 @@ pub const Codec = struct {
             .at = 12,
             .bottom_up = c.descriptor & top_down == 0,
             .stored = width * c.size(),
+            .zero_alpha_is_none = c.kind == .true_colour and c.alpha and zeroIsNone(c.depth, c.descriptor & attribute_bits != 0),
         };
     }
 

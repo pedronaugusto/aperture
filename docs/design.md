@@ -122,7 +122,8 @@ nothing.
   corner. The fourth byte of a 32-bit colour is its alpha even where the descriptor counts no such bits, as
   other decoders take it: files that have alpha and do not count it are common. A caller who knows the byte
   means nothing decodes to a format without alpha. The top bit of a 16-bit colour is alpha only where it is
-  counted.
+  counted. That bit, and a fourth byte that is not counted, are no alpha where they are zero throughout, as in
+  BMP; a fourth byte that is counted is as the file has it.
 - **QOI** both ways, its end marker required.
 - **PNM** is P1 to P6 and PAM (P7) for gray and RGB with and without alpha, samples scaled from the file's
   maximum to all of 8 bits, or of 16 where it passes 255. A header past 1 MiB is refused, as nothing else would
