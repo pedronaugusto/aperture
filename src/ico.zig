@@ -64,10 +64,8 @@ pub const Picture = struct {
         return if (mine == its) p.bits > q.bits else mine > its;
     }
 
-    fn area(p: Picture) u32 {
-        const width = p.width.raw();
-        const height = p.height.raw();
-        return width * height;
+    fn area(p: Picture) u64 {
+        return p.width.widen(u64) * p.height.widen(u64);
     }
 };
 
@@ -295,8 +293,8 @@ fn anyAlpha(io: Io, image: Image.View) Io.Cancelable!bool {
 /// The mask after a bitmap's colours, a bit a pixel in rows as theirs are: every
 /// pixel opaque, but clear where its bit is set.
 fn mask(io: Io, src: *Source, image: Image.Mutable, bottom_up: bool) ReadError!void {
-    const width: usize = image.width.raw();
-    const height = image.height.raw();
+    const width = image.width.widen(usize);
+    const height = image.height.widen(usize);
     const padding = Dib.rowBytes(image.width, 1) - (width + 7) / 8;
     for (0..height) |i| {
         if (i % band_rows == 0) try io.checkCancel();

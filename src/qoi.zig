@@ -176,7 +176,7 @@ pub fn encode(writer: *Io.Writer, image: Image.View, options: EncodeOptions) Enc
 /// The run so far, if there is one.
 fn writeRun(writer: *Io.Writer, run: *u8) EncodeError!void {
     if (run.* == 0) return;
-    try writer.writeByte(op_run << 6 | (run.* - 1));
+    try writer.writeByte((op_run << 6) | (run.* - 1));
     run.* = 0;
 }
 
@@ -188,12 +188,12 @@ fn writePixel(writer: *Io.Writer, last: [4]u8, p: [4]u8) EncodeError!void {
     const green = p[1] -% last[1];
     const blue = p[2] -% last[2];
     if (red +% 2 < 4 and green +% 2 < 4 and blue +% 2 < 4) {
-        return writer.writeByte(@as(u8, op_diff << 6) | (red +% 2) << 4 | (green +% 2) << 2 | (blue +% 2));
+        return writer.writeByte(@as(u8, op_diff << 6) | ((red +% 2) << 4) | ((green +% 2) << 2) | (blue +% 2));
     }
     const red_past = red -% green +% 8;
     const blue_past = blue -% green +% 8;
     if (green +% 32 < 64 and red_past < 16 and blue_past < 16) {
-        return writer.writeAll(&.{ @as(u8, op_luma << 6) | (green +% 32), red_past << 4 | blue_past });
+        return writer.writeAll(&.{ @as(u8, op_luma << 6) | (green +% 32), (red_past << 4) | blue_past });
     }
     return writer.writeAll(&.{ op_rgb, p[0], p[1], p[2] });
 }

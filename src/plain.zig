@@ -84,7 +84,7 @@ pub const Header = struct {
 
     /// Which of the image's rows the `i`th stored is.
     fn place(h: Header, i: usize) usize {
-        return if (h.bottom_up) h.height.raw() - 1 - i else i;
+        return if (h.bottom_up) h.height.widen(usize) - 1 - i else i;
     }
 };
 

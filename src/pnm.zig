@@ -157,7 +157,7 @@ pub const Codec = struct {
     }
 
     pub fn header(c: *const Codec) plain.Header {
-        const width: usize = c.width.raw();
+        const width = c.width.widen(usize);
         return .{
             .width = c.width,
             .height = c.height,
@@ -181,7 +181,7 @@ pub const Codec = struct {
     }
 
     pub fn row(c: *Codec, src: *Source, stored: []u8, out: []u8) plain.RowError!void {
-        const width: usize = c.width.raw();
+        const width = c.width.widen(usize);
         const samples = width * c.channels;
         const at = src.offset;
         try src.take(stored);
@@ -196,7 +196,7 @@ pub const Codec = struct {
                 const n = try number(src, .pixel_data);
                 try c.put(src, out, i, std.math.lossyCast(u32, n), start);
             },
-            .bits => out[i] = if (stored[i / 8] << @intCast(i % 8) & 0x80 != 0) 0 else 255,
+            .bits => out[i] = if ((stored[i / 8] << @intCast(i % 8)) & 0x80 != 0) 0 else 255,
             .bytes => if (c.wide()) {
                 try c.put(src, out, i, std.mem.readInt(u16, stored[i * 2 ..][0..2], .big), at + i * 2);
             } else try c.put(src, out, i, stored[i], at + i),

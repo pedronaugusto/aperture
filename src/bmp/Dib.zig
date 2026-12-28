@@ -71,8 +71,8 @@ const Mask = struct {
         if (m.max == 0) return without;
         const full: u64 = std.math.maxInt(T);
         // As most masks are, and with no division.
-        if (m.max == full) return @intCast(p >> m.shift & m.max);
-        return @intCast(((p >> m.shift & m.max) * full + m.max / 2) / m.max);
+        if (m.max == full) return @intCast((p >> m.shift) & m.max);
+        return @intCast((((p >> m.shift) & m.max) * full + m.max / 2) / m.max);
     }
 };
 
@@ -236,8 +236,7 @@ fn alpha(d: *const Dib) bool {
 
 /// The bytes of a stored row `width` pixels wide, padded to four.
 pub fn rowBytes(width: Image.Dimension, bits: u8) usize {
-    const pixels: usize = width.raw();
-    return (pixels * bits + 31) / 32 * 4;
+    return (width.widen(usize) * bits + 31) / 32 * 4;
 }
 
 pub fn header(d: *const Dib) plain.Header {
@@ -267,7 +266,7 @@ pub fn row(d: *Dib, src: *Source, stored: []u8, out: []u8) plain.RowError!void {
         const each = 8 / @as(usize, bits);
         const mask: u8 = @intCast((@as(u16, 1) << bits) - 1);
         // The first pixel in a byte's high bits.
-        for (0..width) |x| out[x] = stored[x / each] >> @intCast(8 - bits - x % each * bits) & mask;
+        for (0..width) |x| out[x] = (stored[x / each] >> @intCast(8 - bits - (x % each) * bits)) & mask;
         return;
     }
     const n: usize = d.bits / 8;
@@ -294,7 +293,7 @@ pub fn row(d: *Dib, src: *Source, stored: []u8, out: []u8) plain.RowError!void {
 fn runs(d: *Dib, src: *Source, out: []u8) plain.RowError!void {
     @memset(out, 0);
     d.given += 1;
-    const last = d.given == d.height.raw();
+    const last = d.given == d.height.widen(u32);
     if (d.ended) return;
     if (d.leave > 0) {
         d.leave -= 1;
@@ -354,7 +353,7 @@ test "a mask is bits side by side, and its sample is scaled to all of the format
     const testing = std.testing;
     const five = Mask.of(0x7c00).?;
     try testing.expectEqual(Mask{ .shift = 10, .max = 31 }, five);
-    try testing.expectEqual(@as(u8, 132), five.sample(16 << 10 | 0x3ff, u8, 0));
+    try testing.expectEqual(@as(u8, 132), five.sample((16 << 10) | 0x3ff, u8, 0));
     try testing.expectEqual(@as(u16, 65535), five.sample(0xffff, u16, 0));
     try testing.expectEqual(@as(u16, 65535), Mask.of(0xffffffff).?.sample(0xffffffff, u16, 0));
     try testing.expectEqual(@as(u8, 9), Mask.of(0).?.sample(0xffffffff, u8, 9));

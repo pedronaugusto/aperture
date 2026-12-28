@@ -76,8 +76,8 @@ const Density = struct {
     fn of(given: ?Info.Density) error{UnsupportedDensity}!Density {
         // Square pixels and no length, as libjpeg writes it.
         const d = given orelse return .{ .unit = 0, .x = 1, .y = 1 };
-        const across = d.x.raw();
-        const down = d.y.raw();
+        const across = d.x.widen(u32);
+        const down = d.y.widen(u32);
         const units: []const Info.Density.Unit = switch (d.unit) {
             .aspect => &.{.aspect},
             // A centimetre has fewer pixels than an inch, so may hold what

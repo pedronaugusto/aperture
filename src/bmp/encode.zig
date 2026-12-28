@@ -40,8 +40,8 @@ pub fn encode(writer: *Io.Writer, image: Image.View, options: Options) Error!voi
     const bits: u8 = if (alpha) 32 else if (listed) 8 else 24;
     const header_len: u32 = if (alpha) 108 else 40;
 
-    const width = image.width.raw();
-    const height = image.height.raw();
+    const width = image.width.widen(u32);
+    const height = image.height.widen(u32);
     const stride = Dib.rowBytes(image.width, bits);
     const start = 14 + header_len + @as(u32, @intCast(colours.len)) * 4;
     // 2^26 bytes to a row and 2^24 rows are within a u64.

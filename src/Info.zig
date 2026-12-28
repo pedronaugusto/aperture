@@ -79,7 +79,7 @@ pub const Density = struct {
     }
 
     fn converted(count: Count, from: Unit, to: Unit) ?Count {
-        const n: u64 = count.raw();
+        const n = count.widen(u64);
         const whole = (2 * n * to.length() + from.length()) / (2 * from.length());
         return Count.init(std.math.cast(u32, whole) orelse return null) catch null;
     }

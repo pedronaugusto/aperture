@@ -145,7 +145,7 @@ pub const Codec = struct {
     }
 
     pub fn header(c: *const Codec) plain.Header {
-        const width: usize = c.width.raw();
+        const width = c.width.widen(usize);
         return .{
             .width = c.width,
             .height = c.height,
@@ -172,7 +172,7 @@ pub const Codec = struct {
 
     pub fn row(c: *Codec, src: *Source, stored: []u8, out: []u8) plain.RowError!void {
         if (c.coded) try c.unpack(src, stored) else try src.take(stored);
-        const width: usize = c.width.raw();
+        const width = c.width.widen(usize);
         const n = c.size();
         for (0..width) |x| {
             const from = if (c.descriptor & right_to_left != 0) width - 1 - x else x;
@@ -333,7 +333,7 @@ const Line = struct {
     /// How many pixels from `x` on are the same, as far as a packet counts.
     fn run(l: Line, x: usize) usize {
         const first: u32 = @bitCast(l.at(x));
-        const width: usize = l.image.width.raw();
+        const width = l.image.width.widen(usize);
         const most = @min(max_packet, width - x);
         var n: usize = 1;
         while (n < most and first == @as(u32, @bitCast(l.at(x + n)))) n += 1;
@@ -341,7 +341,7 @@ const Line = struct {
     }
 
     fn writePackets(l: Line, writer: *Io.Writer) error{WriteFailed}!void {
-        const width: usize = l.image.width.raw();
+        const width = l.image.width.widen(usize);
         // The shortest run a packet of its own stores in fewer bytes than the
         // packets around it would: of single bytes, two take as many.
         const least: usize = if (l.form.bytes() == 1) 3 else 2;
