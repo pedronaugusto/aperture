@@ -1,7 +1,7 @@
 # Design
 
-aperture is image codecs for Zig: PNG (with APNG), JPEG, GIF and WebP decoding, PNG and JPEG encoding,
-pixel conversion, scaling and palette quantization. This describes the implementation in this
+aperture is image codecs for Zig: PNG (with APNG), JPEG, GIF and WebP decoding, PNG and JPEG encoding, BMP,
+TGA, QOI, PNM and ICO both ways, pixel conversion, scaling and palette quantization. This describes the implementation in this
 repository; change it with the code.
 
 ## Scope
@@ -16,7 +16,10 @@ In:
   Huffman tables, optimized ones or progressive scans.
 - **GIF** decoding: every frame composited with its disposal and transparency, delays, the loop count.
 - **WebP** decoding: lossy (VP8) with its alpha (`ALPH`), lossless (VP8L), animations composited.
-- **Pixels:** conversion between pixel formats (premultiplied alpha, sRGB and linear transfer, 16 and
+- **BMP, TGA, QOI, PNM and ICO** both ways: what each holds is under "The plain formats".
+- **What a file says beside its pixels:** its ICC profile, its colour space, its density and its EXIF block,
+  handed on; the profile and the density written into a PNG or a JPEG, the density into a BMP.
+- **Pixels:** a view of a rectangle of an image, conversion between pixel formats (BGRA, premultiplied alpha, sRGB and linear transfer, 16 and
   8 bits, compositing over a background), EXIF orientation applied on request, separable resampling
   (nearest, box, triangle, Catmull-Rom, Mitchell, Lanczos-3, optionally in linear light), and palette
   quantization to at most 256 colours with optional Floyd-Steinberg dithering.
@@ -24,12 +27,13 @@ In:
 Out, by decision:
 
 - Colour management (applying ICC profiles, `gAMA`, `cHRM`, `cICP`): a colour engine's job. aperture
-  hands the profile bytes to the caller and assumes sRGB.
-- Metadata: of EXIF the orientation alone is read; XMP and text chunks are skipped, and nothing is
-  written but the pixels.
+  hands on what the file says and assumes sRGB.
+- EXIF's other tags, XMP and text chunks: of an EXIF block aperture reads what changes how its pixels are
+  shown, the orientation and the density, and hands on the bytes. It writes no EXIF: a block copied beside
+  pixels already turned would turn them twice, and one copied after a crop or a scale would name the old size.
 - Drawing and GPU paths: the caller's.
 
-Not there yet: AVIF, HEIC, JPEG XL, TIFF, BMP and ICO, and encoders for GIF and WebP.
+Not there yet: AVIF, HEIC, JPEG XL and TIFF, and encoders for GIF and WebP.
 
 ## Architecture
 
@@ -51,19 +55,80 @@ streaming inflate across the chunks, one row and the previous one in memory.
 composited onto the canvas, plus each frame's rectangle and delay for a caller that composites itself.
 The compositor (`Frames.zig`) is shared.
 
+**A rectangle is a view.** `View.crop` and `Mutable.crop` move the start of the pixels and keep the stride, so a
+crop copies nothing, and everything that takes a view (an encoder, `resize`, `convert`) takes a part of one. The
+rectangle is refused where it is empty or reaches past the image, as it often comes from outside.
+
 **Vectors.** PNG unfiltering and resampling use `@Vector`, which the compiler lowers to the target's
 SIMD or to scalar code; every target computes the same bytes.
 
 | Layer | Files |
 |---|---|
 | vocabulary | `pixel.zig`, `Info.zig`, `Limits.zig`, `Image.zig`, `Diagnostic.zig`, `extent.zig` |
-| pixels | `convert.zig`, `resize.zig`, `quantize.zig`, `orient.zig`, `exif.zig` |
-| codecs | `png/`, `jpeg/`, `gif/`, `webp/`, one namespace per format |
+| metadata | `exif.zig`, `icc.zig` |
+| pixels | `convert.zig`, `resize.zig`, `quantize.zig`, `orient.zig` |
+| plain | `Source.zig`, `plain.zig`: the reader and the decoder the plain formats share |
+| codecs | `png/`, `jpeg/`, `gif/`, `webp/`, `bmp/`, `tga.zig`, `qoi.zig`, `pnm.zig`, one namespace per format |
+| pictures | `ico.zig`, over PNG and BMP |
 | frames | `Frames.zig` |
 | root | `aperture.zig`: `detect`, the one-shot `decode`, public names |
 
-Each codec imports only the vocabulary, `exif.zig` and `Frames.zig`; no codec imports another, and a format a
-program does not name is dropped by lazy analysis.
+Each codec imports only what stands above it in the table; no codec imports another but ICO, whose pictures are
+PNGs and BMPs, and a format a program does not name is dropped by lazy analysis.
+
+## What a file says
+
+`Info` holds it, read before any pixel and applied to none:
+
+- `icc`, the profile, and `exif`, the block from its byte order on, whichever way the format wraps it. Both are
+  borrowed from the decoder and held to `Limits.metadata`. Where a file has several EXIF blocks, the first is read.
+- `colour`: that the samples are sRGB's, a gamma, the primaries, or H.273's code points. A PNG says them in its
+  chunks, a QOI in a byte, a BMP in its header. Where a file says several, PNG ranks them: cICP, then the profile,
+  then sRGB, then gAMA with cHRM. aperture hands on all of them, so the ranking stays the colour engine's.
+- `density`: the pixels to an inch, a centimetre or a metre, in the unit the file stores, not converted, so nothing
+  is rounded that the caller did not ask for (`Density.in`); or the shape of a pixel alone. EXIF's stands in where
+  the format's own field names no length, as in most cameras' JPEGs. A file that says only that its pixels are
+  square, as an encoder told nothing writes, says nothing.
+
+What is not as its format has it says nothing and refuses nothing: no pixel depends on it. A PNG's profile alone is
+refused where it is damaged, as it was before.
+
+An encoder takes the same names, `icc` and `density`, so a picture written again keeps its own by naming them. A
+profile is held to the pixels it goes with, by the colour space its header names: one for CMYK, or a gray one beside
+colour, is `UnsupportedProfile`, since a viewer that applied it would show other colours. So is one longer than the
+format holds. A PNG written with an RGB profile keeps a colour type of colour where every pixel is gray, as PNG has
+it. A density that rounds to none in the format's unit, or passes its field, is `UnsupportedDensity`.
+
+## The plain formats
+
+BMP, TGA, QOI and PNM are one thing four times: a header, then rows, each decoded from the bytes after the last. So
+`plain.zig` has the decoder, and a format gives it a codec: its header, and a row in the native format. What is
+promised (the limits, the cancel points, the error given again, one stored row in memory and no more) is promised
+once. Rows stored bottom up are placed as they come. Their encoders write row by row and allocate nothing.
+
+- **BMP** reads headers of 12 bytes (OS/2) to 124 (V5), 1 to 32 bits a pixel, any bit masks, and both run-length
+  codings, a pixel they skip taking index 0. Samples a mask gives more than 8 bits are 16-bit ones. The fourth byte
+  of a 32-bit pixel is alpha only where a mask says so. JPEG and PNG inside a BMP, which only printers take, are
+  `Unsupported`. A V5 profile is neither read nor written: it lies after the pixels, which `info` comes before.
+  Written: 24 bits for colour, 32 with masks for alpha, 8 with a palette for gray and `indexed8`.
+- **TGA** reads colour-mapped, true-colour and gray pixels of 8 to 32 bits, run-length coded or not, from any corner.
+  The descriptor says how many of a pixel's bits are alpha, and with none the fourth byte is not taken for it.
+- **QOI** both ways, its end marker required.
+- **PNM** is P1 to P6 and PAM (P7) for gray and RGB with and without alpha, samples scaled from the file's maximum
+  to all of 8 bits, or of 16 where it passes 255. Several images one after another are read one decoder at a time.
+- **ICO** is a directory of pictures, each a PNG or a BMP without its file header, colours above a one-bit mask. The
+  file is read whole, as its pictures may lie in any order. `pictures` lists the directory; `info` and `decode` are
+  the largest picture's, the deepest of those, and `decodePicture` gives any. A PNG is read by aperture's own
+  decoder under the same limits, with the memory that remains. A mask makes a pixel clear, but where a 32-bit
+  picture has any alpha of its own, that is used, as Windows does. Written: every picture as a 32-bit PNG, which every
+  reader of ICO since Windows Vista takes. Cursors are not read.
+
+**Which format a file is.** `detect` reads the first 12 bytes and names a format only where they are its signature:
+a BMP's "BM" with its four reserved bytes zero, a PNM's letter, digit and white space, an ICO's type with a picture in
+it. TGA has no signature at its start: its first bytes are lengths and small numbers, and any test of them claims
+other files, zeros and text among them, which a program that opens what it is given would then draw as noise. So
+`detect` never names TGA. A caller who knows says so (`DecodeOptions.format`, from a file's name), or calls `tga`. A TGA
+of version 2 does end in a signature, which a stream shows too late; `tga.signed` looks for it in a whole file.
 
 ## Limits
 
@@ -76,9 +141,9 @@ program does not name is dropped by lazy analysis.
   onto a full canvas, is charged frame by frame as each frame's header is read. A GIF frame larger than its
   canvas is charged its own pixels, which are all decoded. WebP's `decode`, which starts again, starts
   with the whole of it.
-- `frames` (2^16), and `scans` (64 JPEG scans, sequential or progressive, charged as each `SOS` is read, since a scan of
+- `frames` (2^16; the pictures of an ICO too), and `scans` (64 JPEG scans, sequential or progressive, charged as each `SOS` is read, since a scan of
   a few bytes can touch every coefficient).
-- `metadata` (16 MiB): the ICC profile and EXIF read. A PNG's profile is held to it as it inflates, so a
+- `metadata` (16 MiB): the ICC profile and EXIF read, which the decoder keeps for `info`. A PNG's profile is held to it as it inflates, so a
   small file cannot inflate a large one, and each eXIf chunk by its length; a JPEG's APP1 and APP2 segments
   all together. A WebP's are borrowed from the file, which `memory` holds.
 
@@ -90,7 +155,7 @@ decoder does no work between calls. The calls that decode pixels take the call's
 `readRows`, `nextFrame`, JPEG's `samples`, and the one-shot `decode`), and so does `Frames.draw`, which
 composites them; `init` reads only the header and takes none. Each checks the `Io` for a cancel once per
 band of rows (PNG's rows and each MiB it
-inflates, JPEG's MCU and block rows, GIF's decoded MiB, WebP's macroblock rows and lossless pixels, and
+inflates, JPEG's MCU and block rows, a plain format's rows, GIF's decoded MiB, WebP's macroblock rows and lossless pixels, and
 the rows each format composites) and returns `error.Canceled` there, everything it allocated freed. A
 decoder that stopped inside pixel data gives the same error on every later call, never the rows or frames
 after it; `readRows` canceled between rows gives the rows it has first and goes on after, and WebP's
@@ -111,7 +176,8 @@ VP8L's coded image, does so once, for the image that picks its codes.
 PngSuite decodes to Wuffs's pixels bit for bit, or is refused where its name says it should be. Wuffs's
 test GIFs composite frame for frame as Wuffs composites them. JPEG decodes to libjpeg-turbo's samples bit
 for bit, and encodes to libjpeg-turbo's files byte for byte. WebP lossless and lossy decode to libwebp's
-pixels bit for bit, and its animations frame for frame as WebPAnimDecoder composites them. The
+pixels bit for bit, and its animations frame for frame as WebPAnimDecoder composites them. The plain formats are held to
+files worked out by hand from their specifications, and to round trips. The
 decoders' properties run under Zig's fuzzer nightly.
 
 ## Dependencies
