@@ -250,7 +250,7 @@ pub const Decoder = struct {
         var image = try plain.read(Dib, d.gpa, io, &d.budget, &src, &dib, .rgba8);
         var kept = false;
         defer if (!kept) image.deinit();
-        if (!dib.header().native.hasAlpha() or !anyAlpha(image.view())) try mask(io, &src, image.mutable(), dib.header().bottom_up);
+        if (!dib.header().native.hasAlpha() or !try anyAlpha(io, image.view())) try mask(io, &src, image.mutable(), dib.header().bottom_up);
         if (want == .rgba8) {
             kept = true;
             return image;
@@ -284,9 +284,13 @@ pub const Decoder = struct {
 };
 
 /// Whether any pixel of an RGBA image has alpha.
-fn anyAlpha(image: Image.View) bool {
-    var i: usize = 3;
-    while (i < image.pixels.len) : (i += 4) if (image.pixels[i] != 0) return true;
+fn anyAlpha(io: Io, image: Image.View) Io.Cancelable!bool {
+    for (0..image.height.raw()) |y| {
+        if (y % band_rows == 0) try io.checkCancel();
+        const row = image.row(y);
+        var i: usize = 3;
+        while (i < row.len) : (i += 4) if (row[i] != 0) return true;
+    }
     return false;
 }
 

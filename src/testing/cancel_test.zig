@@ -69,6 +69,14 @@ test "a plain format's decode is cancelable midway, once per 64 rows" {
     try testing.expectEqual(@as(usize, 3), try everyCancel(file.written()));
 }
 
+test "an icon's bitmap is cancelable midway: as it is read, looked through for alpha, and masked" {
+    // One by 130 in 32 bits, all zero, and its mask: 40 bytes and 260 rows of
+    // four are 0x438. Its header's height is both's, 0x104.
+    const file = "\x00\x00\x01\x00\x01\x00" ++ "\x01\x82\x00\x00\x01\x00\x20\x00\x38\x04\x00\x00\x16\x00\x00\x00" ++
+        "\x28\x00\x00\x00\x01\x00\x00\x00\x04\x01\x00\x00\x01\x00\x20\x00" ++ @as([24 + 260 * 4]u8, @splat(0));
+    try testing.expectEqual(@as(usize, 9), try everyCancel(file));
+}
+
 test "every cancel point of each format's decode returns Canceled, with nothing it allocated kept" {
     const cases = [_]struct { corpus: []const u8, name: []const u8 }{
         // Adam7: the whole image inflated a band at a time, then its passes' rows.
