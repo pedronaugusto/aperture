@@ -31,32 +31,43 @@ pub fn main(init: std.process.Init) !void {
     // --- README:decode ---
 
     // What the file says of itself, before any pixel.
+    // --- README:header ---
     var header: std.Io.Reader = .fixed(file.written());
     var decoder: aperture.png.Decoder = try .init(gpa, &header, .{});
     defer decoder.deinit();
     const info = decoder.info();
     const printed = if (info.density) |density| density.in(.inch) else null;
+    // --- README:header ---
     if (printed != null or info.orientation != .normal) return error.RoundTrip;
 
     // Written again as a JPEG, with its own profile and density.
+    // --- README:profile ---
     try aperture.jpeg.encode(gpa, &file.writer, image.view(), .{ .icc = info.icc, .density = info.density });
+    // --- README:profile ---
 
     // In a plain format, straight to the writer.
+    // --- README:plain ---
     try aperture.qoi.encode(&file.writer, image.view(), .{});
+    // --- README:plain ---
 
     // A TGA is read by name.
     var textures: std.Io.Writer.Allocating = .init(gpa);
     defer textures.deinit();
     try aperture.tga.encode(&textures.writer, image.view(), .{});
     reader = .fixed(textures.written());
+    // --- README:named ---
     var texture = try aperture.decode(gpa, io, &reader, .bgra8, .{ .format = .tga });
     defer texture.deinit();
+    // --- README:named ---
 
     // A part of the image, written alone.
+    // --- README:part ---
     const part = try image.view().crop(.{ .x = 1, .y = 0, .width = 2, .height = 2 });
     try aperture.png.encode(gpa, &file.writer, part, .{});
+    // --- README:part ---
 
     // Both as an icon, and the small one of it.
+    // --- README:icon ---
     var icons: std.Io.Writer.Allocating = .init(gpa);
     defer icons.deinit();
     try aperture.ico.encode(gpa, &icons.writer, &.{ view, part });
@@ -68,4 +79,5 @@ pub fn main(init: std.process.Init) !void {
         var small = try icon.decodePicture(io, i, .bgra8_premultiplied);
         defer small.deinit();
     }
+    // --- README:icon ---
 }

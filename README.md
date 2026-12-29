@@ -70,26 +70,34 @@ if (!std.mem.eql(u8, image.pixels, &pixels)) return error.RoundTrip;
 
 Take a part of it, a view of the same pixels that every call here takes as it takes a whole image:
 
+<!-- BEGIN GENERATED zig build docs -- part -->
 ```zig
 const part = try image.view().crop(.{ .x = 1, .y = 0, .width = 2, .height = 2 });
 try aperture.png.encode(gpa, &file.writer, part, .{});
 ```
+<!-- END GENERATED -->
 
 Write one in a plain format, straight to the writer:
 
+<!-- BEGIN GENERATED zig build docs -- plain -->
 ```zig
 try aperture.qoi.encode(&file.writer, image.view(), .{});
 ```
+<!-- END GENERATED -->
 
 `decode` tells a format by a file's first bytes, which say nothing of a TGA. Name it, where the
 file's own name does:
 
+<!-- BEGIN GENERATED zig build docs -- named -->
 ```zig
 var texture = try aperture.decode(gpa, io, &reader, .bgra8, .{ .format = .tga });
+defer texture.deinit();
 ```
+<!-- END GENERATED -->
 
 An icon holds several pictures. `decode` gives the largest, and its own decoder any:
 
+<!-- BEGIN GENERATED zig build docs -- icon -->
 ```zig
 var icons: std.Io.Writer.Allocating = .init(gpa);
 defer icons.deinit();
@@ -103,10 +111,12 @@ for (icon.pictures, 0..) |picture, i| {
     defer small.deinit();
 }
 ```
+<!-- END GENERATED -->
 
 Read what a file says of itself without decoding a pixel: its size, how it is to be turned, its
 density, its colour and its EXIF block.
 
+<!-- BEGIN GENERATED zig build docs -- header -->
 ```zig
 var header: std.Io.Reader = .fixed(file.written());
 var decoder: aperture.png.Decoder = try .init(gpa, &header, .{});
@@ -114,13 +124,16 @@ defer decoder.deinit();
 const info = decoder.info();
 const printed = if (info.density) |density| density.in(.inch) else null;
 ```
+<!-- END GENERATED -->
 
 Write a picture again with its own profile and density. A profile is for the pixels it came with: one
 for another colour space than theirs is `UnsupportedProfile`.
 
+<!-- BEGIN GENERATED zig build docs -- profile -->
 ```zig
 try aperture.jpeg.encode(gpa, &file.writer, image.view(), .{ .icc = info.icc, .density = info.density });
 ```
+<!-- END GENERATED -->
 
 ## Design
 
