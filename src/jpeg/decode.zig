@@ -481,7 +481,7 @@ pub const Decoder = struct {
                 markers.eoi => return,
                 0xE0...0xEF => try d.skipSegment(),
                 0xC0...0xC3, 0xC5...0xC7, 0xC9...0xCB, 0xCD...0xCF, markers.soi => return d.src.fail(error.Invalid, .jpeg_marker, at),
-                else => d.segment(m, at) catch |err| return err,
+                else => try d.segment(m, at),
             }
         }
     }
