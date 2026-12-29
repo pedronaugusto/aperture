@@ -5,6 +5,8 @@ All notable changes to aperture are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-29
+
 ### Breaking
 
 - `aperture.Format`, which is `Info.Format`, and `Diagnostic.Reason` have members more, for the formats added: a `switch`
@@ -45,6 +47,7 @@ All notable changes to aperture are documented here. The format follows
 ### Changed
 
 - PNG and JPEG: where a file has several EXIF blocks, `Info.orientation` is the first's, as a WebP's is; it was the last's.
+- Pins aegis 0.7.0 and warp 0.8.0.
 
 ## [0.2.2] - 2026-12-27
 
