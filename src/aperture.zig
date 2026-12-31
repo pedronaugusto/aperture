@@ -7,6 +7,7 @@
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
+const aegis = @import("aegis");
 const pixel_ = @import("pixel.zig");
 
 pub const PixelFormat = pixel_.PixelFormat;
@@ -25,6 +26,8 @@ pub const Dimension = Image.Dimension;
 /// A rectangle of an image's pixels, as `View.crop` and a frame's place take it.
 pub const Rect = Image.Rect;
 pub const CropError = Image.CropError;
+/// A picture of light: linear samples in floats.
+pub const FloatImage = @import("FloatImage.zig");
 pub const Diagnostic = @import("Diagnostic.zig");
 /// The canvas animation frames are composited onto.
 pub const Frames = @import("Frames.zig");
@@ -45,6 +48,8 @@ pub const ico = @import("ico.zig");
 pub const qoi = @import("qoi.zig");
 /// PBM, PGM, PPM and PAM, both ways.
 pub const pnm = @import("pnm.zig");
+/// Radiance HDR, read: a picture of light.
+pub const hdr = @import("hdr.zig");
 /// TGA, both ways.
 pub const tga = @import("tga.zig");
 
@@ -74,6 +79,7 @@ pub fn detect(prefix: []const u8) ?Format {
     if (std.mem.startsWith(u8, prefix, "GIF87a") or std.mem.startsWith(u8, prefix, "GIF89a")) return .gif;
     if (prefix.len >= 12 and std.mem.eql(u8, prefix[0..4], "RIFF") and std.mem.eql(u8, prefix[8..12], "WEBP")) return .webp;
     if (std.mem.startsWith(u8, prefix, "qoif")) return .qoi;
+    if (std.mem.startsWith(u8, prefix, "#?RADIANCE\n") or std.mem.startsWith(u8, prefix, "#?RGBE\n")) return .hdr;
     if (isPnm(prefix)) return .pnm;
     // An icon's type, with a picture in it.
     if (prefix.len >= 6 and std.mem.eql(u8, prefix[0..4], "\x00\x00\x01\x00") and !std.mem.eql(u8, prefix[4..6], "\x00\x00")) return .ico;
@@ -108,7 +114,7 @@ pub const DecodeOptions = struct {
 
 /// What `decode` can fail with, whichever format the image is in.
 /// `DecodeOptions.diagnostic` says where the bytes were refused and why.
-pub const DecodeError = png.InitError || png.ReadError || gif.InitError || gif.ReadError || jpeg.InitError || jpeg.ReadError || webp.InitError || webp.ReadError || qoi.InitError || qoi.ReadError || pnm.InitError || pnm.ReadError || tga.InitError || tga.ReadError || bmp.InitError || bmp.ReadError || ico.InitError || ico.ReadError;
+pub const DecodeError = png.InitError || png.ReadError || gif.InitError || gif.ReadError || jpeg.InitError || jpeg.ReadError || webp.InitError || webp.ReadError || qoi.InitError || qoi.ReadError || pnm.InitError || pnm.ReadError || tga.InitError || tga.ReadError || bmp.InitError || bmp.ReadError || ico.InitError || ico.ReadError || hdr.InitError || hdr.ReadError;
 
 /// One-shot: the format from the first bytes, or as `options` names it, its
 /// header, then the whole image (an icon's largest) converted to `want`. `io` is checked for a
@@ -117,18 +123,9 @@ pub const DecodeError = png.InitError || png.ReadError || gif.InitError || gif.R
 /// `reader`'s buffer holds at least 12, unless it is the whole input
 /// (`Reader.fixed`), which may be shorter; a format's own `Decoder` needs
 /// a buffer of at least a byte.
+/// A picture of light (`Info.float`) is given as `render` shows it.
 pub fn decode(gpa: Allocator, io: Io, reader: *Io.Reader, want: PixelFormat, options: DecodeOptions) DecodeError!Image {
-    const format = options.format orelse found: {
-        const prefix = reader.peek(12) catch |err| switch (err) {
-            error.EndOfStream => reader.buffered(),
-            error.ReadFailed => return error.ReadFailed,
-        };
-        break :found detect(prefix) orelse {
-            if (options.diagnostic) |d| d.* = .{ .offset = .fromRaw(0), .reason = .signature };
-            return error.Invalid;
-        };
-    };
-    switch (format) {
+    switch (try formatOf(reader, options)) {
         // Each format's namespace is named as the format is.
         inline else => |f| {
             var d: @field(@This(), @tagName(f)).Decoder = try .init(gpa, reader, .{ .limits = options.limits, .diagnostic = options.diagnostic });
@@ -137,6 +134,49 @@ pub fn decode(gpa: Allocator, io: Io, reader: *Io.Reader, want: PixelFormat, opt
         },
     }
 }
+
+/// The format of what `reader` has next, or as `options` names it.
+fn formatOf(reader: *Io.Reader, options: DecodeOptions) error{ Invalid, ReadFailed }!Format {
+    if (options.format) |named| return named;
+    const prefix = reader.peek(12) catch |err| switch (err) {
+        error.EndOfStream => reader.buffered(),
+        error.ReadFailed => return error.ReadFailed,
+    };
+    return detect(prefix) orelse {
+        if (options.diagnostic) |d| d.* = .{ .offset = .fromRaw(0), .reason = .signature };
+        return error.Invalid;
+    };
+}
+
+/// `decode`, as light: a float picture's own samples, and any other image's
+/// with sRGB's curve taken off, from 0 to 1, multiplied by alpha.
+pub fn decodeFloat(gpa: Allocator, io: Io, reader: *Io.Reader, want: FloatImage.Format, options: DecodeOptions) DecodeError!FloatImage {
+    switch (try formatOf(reader, options)) {
+        inline else => |f| {
+            var d: @field(@This(), @tagName(f)).Decoder = try .init(gpa, reader, .{ .limits = options.limits, .diagnostic = options.diagnostic });
+            defer d.deinit();
+            if (@hasDecl(@TypeOf(d), "decodeFloat")) return d.decodeFloat(io, want);
+            const header = d.info();
+            const size = FloatImage.sizeOf(want, header.width, header.height);
+            if (size == null or aegis.units.Bytes(usize).fromRaw(size.?).compare(options.limits.memory) == .gt) {
+                if (options.diagnostic) |p| p.* = .{ .offset = .fromRaw(0), .reason = .limit };
+                return error.TooLarge;
+            }
+            var image = try d.decode(io, .rgba16);
+            defer image.deinit();
+            var light: FloatImage = try .alloc(gpa, want, image.width, image.height);
+            render_.toLight(light.mutable(), image.view()) catch aegis.assert.never("the light is of the image's size");
+            return light;
+        },
+    }
+}
+
+const render_ = @import("render.zig");
+pub const RenderOptions = render_.Options;
+pub const RenderError = render_.Error;
+/// A picture of light as a screen is given it: `exposure` stops brighter,
+/// clipped at white, encoded with sRGB's curve.
+pub const render = render_.render;
 
 const convert_ = @import("convert.zig");
 pub const ConvertOptions = convert_.Options;
@@ -170,6 +210,9 @@ test {
     _ = tga;
     _ = bmp;
     _ = ico;
+    _ = hdr;
+    _ = FloatImage;
+    _ = render_;
     _ = @import("Source.zig");
     _ = @import("plain.zig");
     _ = Image;

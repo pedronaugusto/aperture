@@ -117,6 +117,15 @@ pub const Reason = enum {
     /// samples are not as many as its depth (Invalid).
     pnm_tuple,
 
+    // Radiance HDR.
+    /// A size that is not two axes, X and Y, each with its way and its length.
+    hdr_header,
+    /// A pixel format Radiance does not define (Invalid), or XYZE
+    /// (Unsupported).
+    hdr_format,
+    /// A row whose runs do not fill it, or that begins with one of no pixel.
+    hdr_row,
+
     // TGA.
     /// A colour map type past 1 (Invalid), or rows stored interleaved
     /// (Unsupported).

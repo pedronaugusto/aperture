@@ -4,10 +4,11 @@ const std = @import("std");
 const aegis = @import("aegis");
 const Image = @import("Image.zig");
 const pixel = @import("pixel.zig");
+const FloatImage = @import("FloatImage.zig");
 
 /// A format aperture decodes. `detect` names each from a file's first bytes but
 /// `tga`, which nothing at a file's start tells.
-pub const Format = enum { png, jpeg, gif, webp, qoi, pnm, tga, bmp, ico };
+pub const Format = enum { png, jpeg, gif, webp, qoi, pnm, tga, bmp, ico, hdr };
 
 /// EXIF orientation: how the stored pixels are turned and mirrored from
 /// the way the image is meant to be seen. aperture applies it only when
@@ -93,7 +94,17 @@ pub const Density = struct {
     }
 };
 
-/// What a file says its samples mean, handed on: aperture takes them as
+/// The light a float picture holds, which `decodeFloat` gives.
+pub const Float = struct {
+    /// The format that holds every sample as it is stored.
+    format: FloatImage.Format,
+    /// The colours of its white and primaries, where the file names them; it is
+    /// taken as sRGB's else. Its samples are linear.
+    primaries: ?Colour.Primaries = null,
+};
+
+/// What a file says its samples mean, and of a float picture what `decode`'s
+/// do, handed on: aperture takes them as
 /// sRGB's and applies none of it. Where a file says several, PNG has the first
 /// of these count: `cicp`, the ICC profile, `srgb`, then `gamma` with
 /// `primaries`.
@@ -102,6 +113,9 @@ pub const Colour = struct {
     cicp: ?CodePoints = null,
     /// The samples are sRGB's (PNG's sRGB, a QOI's or a BMP's colour space).
     srgb: bool = false,
+    /// The samples are encoded with sRGB's curve, and `primaries` are other than
+    /// sRGB's: what `decode` gives of a float picture that names its own.
+    srgb_curve: bool = false,
     /// How colours a display lacks are to be shown, where the file says it
     /// beside sRGB.
     intent: ?Intent = null,
@@ -110,6 +124,14 @@ pub const Colour = struct {
     gamma: ?u32 = null,
     /// The colours of the samples' white and primaries (PNG's cHRM).
     primaries: ?Primaries = null,
+
+    /// Private: of a float picture as `render` shows it: sRGB's curve, in the
+    /// picture's own primaries, or sRGB's where it names none.
+    pub fn rendered(own: ?Primaries) Colour {
+        const p = own orelse return .{ .srgb = true };
+        const srgb: Primaries = .{ .white = .{ 31270, 32900 }, .red = .{ 64000, 33000 }, .green = .{ 30000, 60000 }, .blue = .{ 15000, 6000 } };
+        return if (std.meta.eql(p, srgb)) .{ .srgb = true } else .{ .srgb_curve = true, .primaries = p };
+    }
 
     /// ITU-T H.273's numbers for a colour space.
     pub const CodePoints = struct { primaries: u8, transfer: u8, matrix: u8, full_range: bool };
@@ -140,6 +162,9 @@ height: Image.Dimension,
 /// The pixel format that holds every sample the file stores without loss, or
 /// for a CMYK or YCCK JPEG, the RGB it decodes to.
 native: pixel.PixelFormat,
+/// The file holds light, not colour as a screen shows it (HDR): `decodeFloat`
+/// gives that, and `decode` what `render` makes of it, in `native` at best.
+float: ?Float = null,
 /// An animation's frames, where the header counts them; null for a still
 /// image, and for a GIF, whose frames are counted only by reading them.
 frames: ?u32 = null,
