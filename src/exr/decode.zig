@@ -65,8 +65,8 @@ pub const Picture = struct {
         var only: ?usize = null;
         var others: usize = 0;
         for (p.channels, 0..) |c, i| {
-            const own, const last = split(c.name);
-            if (!std.mem.eql(u8, own, layer)) continue;
+            if (!std.mem.eql(u8, c.layer(), layer)) continue;
+            const last = c.own();
             for (names, &by) |name, *at| {
                 if (std.mem.eql(u8, last, name)) at.* = i;
             }
@@ -89,12 +89,6 @@ pub const Picture = struct {
         return p.channels ++ [1]?usize{p.alpha};
     }
 };
-
-/// A channel's layer, and its own name in it.
-fn split(name: []const u8) struct { []const u8, []const u8 } {
-    const at = std.mem.findScalarLast(u8, name, '.') orelse return .{ "", name };
-    return .{ name[0..at], name[at + 1 ..] };
-}
 
 pub const Decoder = struct {
     gpa: Allocator,
@@ -182,7 +176,7 @@ pub const Decoder = struct {
             if (p.name.len > 0 and Picture.find(parts, i, "") != null) list.appendAssumeCapacity(p.name);
             var last: []const u8 = "";
             for (p.channels) |c| {
-                const own, _ = split(c.name);
+                const own = c.layer();
                 // The channels are in order, so a layer's stand together but
                 // for those of a layer within it.
                 if (own.len == 0 or std.mem.eql(u8, own, last)) continue;

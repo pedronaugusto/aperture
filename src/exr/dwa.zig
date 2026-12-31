@@ -59,7 +59,7 @@ const old_rules = rules: {
 };
 
 /// More rules than any writer has: 15 are what OpenEXR's own knows.
-const max_rules = 1024;
+const max_rules = 128;
 
 const none: u32 = std.math.maxInt(u32);
 
@@ -131,7 +131,7 @@ pub const Working = struct {
         // Layers are numbered by the first of their channels.
         for (channels, w.layer, 0..) |c, *layer, i| {
             layer.* = for (channels[0..i], 0..) |before, j| {
-                if (std.mem.eql(u8, split(before.name)[0], split(c.name)[0])) break @intCast(j);
+                if (std.mem.eql(u8, before.name[0..before.own_at], c.name[0..c.own_at])) break @intCast(j);
             } else @intCast(i);
         }
         return w;
@@ -151,12 +151,6 @@ pub const Working = struct {
         gpa.destroy(w);
     }
 };
-
-/// A channel's layer with the point after it, and its own name.
-fn split(name: []const u8) struct { []const u8, []const u8 } {
-    const at = if (std.mem.findScalarLast(u8, name, '.')) |i| i + 1 else 0;
-    return .{ name[0..at], name[at..] };
-}
 
 /// Up to 1 a power of 2.2, past it an exponential, so that a step is as wide to
 /// the eye everywhere; what is no number is 0.
@@ -291,7 +285,7 @@ fn classify(w: *Working, rules: []const Rule, block: *const blocks.Block) blocks
     for (channels, 0..) |c, i| {
         w.scheme[i] = .other;
         for (rules) |r| {
-            if (!r.matches(split(c.name)[1], c.sample)) continue;
+            if (!r.matches(c.own(), c.sample)) continue;
             w.scheme[i] = r.scheme;
             if (r.colour) |which| w.colours[w.layer[i]][which] = @intCast(i);
         }

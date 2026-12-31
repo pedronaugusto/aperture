@@ -39,6 +39,9 @@ pub const Sample = enum(u8) {
 pub const Channel = struct {
     /// Borrowed from the part.
     name: []const u8,
+    /// Where its own name begins in it, after the last point: found once, as the
+    /// channels are compared with one another by their layers.
+    own_at: u8,
     sample: Sample,
     /// Its values are to be compressed as they are, being logarithms or close
     /// to what an eye sees (B44 alone asks).
@@ -46,6 +49,17 @@ pub const Channel = struct {
     /// Every which pixel across and down has a sample.
     across: u31,
     down: u31,
+
+    /// Its name within its layer.
+    pub fn own(c: Channel) []const u8 {
+        return c.name[c.own_at..];
+    }
+
+    /// Its layer's name, without the point after it; empty for a channel without
+    /// one.
+    pub fn layer(c: Channel) []const u8 {
+        return c.name[0..c.own_at -| 1];
+    }
 };
 
 pub const Compression = enum(u8) {
@@ -359,6 +373,7 @@ const Reading = struct {
             if (list.items.len > 0 and std.mem.order(u8, list.items[list.items.len - 1].name, kept) != .lt) return r.src.fail(error.Invalid, .exr_channels, at);
             list.appendAssumeCapacity(.{
                 .name = kept,
+                .own_at = if (std.mem.findScalarLast(u8, kept, '.')) |point| @intCast(point + 1) else 0,
                 .sample = std.enums.fromInt(Sample, sample) orelse return r.src.fail(error.Invalid, .exr_channels, at),
                 .linear = raw[4] != 0,
                 .across = @intCast(every[0]),
@@ -395,6 +410,15 @@ const Reading = struct {
         p.name = name;
     }
 };
+
+test "a channel's layer is what stands before the last point of its name" {
+    const testing = std.testing;
+    for ([_]struct { []const u8, u8, []const u8, []const u8 }{ .{ "R", 0, "", "R" }, .{ "light.left.R", 11, "light.left", "R" }, .{ ".R", 1, "", "R" }, .{ "light.", 6, "light", "" } }) |case| {
+        const c: Channel = .{ .name = case[0], .own_at = case[1], .sample = .half, .linear = false, .across = 1, .down = 1 };
+        try testing.expectEqualStrings(case[2], c.layer());
+        try testing.expectEqualStrings(case[3], c.own());
+    }
+}
 
 test "a box's sides, none for one that is empty or too long" {
     const testing = std.testing;
