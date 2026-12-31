@@ -2,7 +2,9 @@
 //! captured in trials aperture/jpeg's `encode`): every image, gray, 4:4:4
 //! and 4:2:0, at every quality the corpus names, with the standard Huffman
 //! tables, optimized ones, and progressive, aperture writes byte for byte
-//! as libjpeg-turbo's compressor writes it; and for any symbol counts,
+//! as libjpeg-turbo's compressor writes it, and with the other samplings and
+//! restart markers to the hash of what its cjpeg writes
+//! (testdata/jpeg-layouts.txt); and for any symbol counts,
 //! including those whose codes run past 16 bits, the optimal Huffman table
 //! is libjpeg-turbo's. Progressive end-of-block runs reach their limits: a
 //! flat image's 32768 empty blocks, and strips of blocks whose correction
@@ -121,6 +123,47 @@ test "jpeg encoder: libjpeg-turbo's files, byte for byte" {
     try testing.expectEqual(@as(usize, 240), tables);
 }
 
+test "jpeg encoder: every sampling, and restart markers, as cjpeg writes them" {
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const all = try records(arena.allocator());
+    var differs: usize = 0;
+    var n: usize = 0;
+    // An image's id, its sampling, quality and tables, cjpeg's -restart, and
+    // the size and the start of the SHA-256 of what it wrote.
+    var lines = std.mem.tokenizeScalar(u8, @embedFile("jpeg-layouts.txt"), '\n');
+    while (lines.next()) |line| : (n += 1) {
+        var it = std.mem.tokenizeScalar(u8, line, ' ');
+        const id = it.next().?;
+        const in = for (all) |rec| {
+            if (std.mem.startsWith(u8, rec[0], "image ") and std.mem.eql(u8, rec[0]["image ".len..], id)) break try input(arena.allocator(), rec);
+        } else return error.TestUnexpectedResult;
+        const view: aperture.View = .{ .width = try .init(in.w), .height = try .init(in.h), .format = .rgb8, .stride = .fromRaw(3 * in.w), .pixels = in.rgb };
+        const subsampling = std.meta.stringToEnum(aperture.jpeg.Subsampling, it.next().?).?;
+        const quality = try std.fmt.parseInt(u8, it.next().?, 10);
+        const tables = it.next().?;
+        const restart = it.next().?;
+        const file = try encoded(gpa, view, .{
+            .quality = quality,
+            .subsampling = subsampling,
+            .optimize = std.mem.eql(u8, tables, "optimized"),
+            .progressive = std.mem.eql(u8, tables, "progressive"),
+            .restart = if (restart[0] == '-') .none else if (std.mem.cutSuffix(u8, restart, "B")) |mcus| .{ .mcus = try std.fmt.parseInt(u16, mcus, 10) } else .{ .rows = try std.fmt.parseInt(u16, restart, 10) },
+        });
+        defer gpa.free(file);
+        var digest: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(file, &digest, .{});
+        var buf: [40]u8 = undefined;
+        const got = try std.mem.print(&buf, "{d} {x}", .{ file.len, digest[0..8] });
+        if (std.mem.eql(u8, got, it.rest())) continue;
+        std.debug.print("{s}: aperture's is {s}\n", .{ line, got });
+        differs += 1;
+    }
+    try testing.expectEqual(@as(usize, 0), differs);
+    try testing.expectEqual(@as(usize, 574), n);
+}
+
 const shakedown = @import("shakedown");
 const gen = shakedown.gen;
 
@@ -190,6 +233,12 @@ fn roundTrip(_: void, case: *shakedown.Case) !void {
         .quality = if (exact) 100 else gen.intRange(s, u8, 0, 120),
         .subsampling = if (exact) .@"4:4:4" else gen.enumValue(s, aperture.jpeg.Subsampling),
         .optimize = gen.boolean(s),
+        .progressive = gen.boolean(s),
+        .restart = switch (gen.intRange(s, u8, 0, 2)) {
+            0 => .none,
+            1 => .{ .mcus = gen.intRange(s, u16, 0, 30) },
+            else => .{ .rows = gen.intRange(s, u16, 0, 3) },
+        },
     };
     const file = try encoded(gpa, view, options);
     var r: std.Io.Reader = .fixed(file);

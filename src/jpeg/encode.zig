@@ -1,15 +1,16 @@
 //! JPEG encoding, byte for byte as libjpeg-turbo 3.2.1 compresses an image
 //! with jpeg_set_defaults, jpeg_set_quality(quality, TRUE) and, for
-//! colour, 4:4:4 or 4:2:0 sampling: its JFIF header, quantization tables,
+//! colour, any of the usual samplings: its JFIF header, quantization tables,
 //! baseline frame, Huffman tables (the standard ones, or optimized for the
 //! image as its optimize_coding makes them) and one sequential scan, or
 //! jpeg_simple_progression's scans coded as jcphuff.c codes them (its
 //! runs of empty bands, its correction bits held until the run that
-//! carries them; each scan's tables optimized). The
+//! carries them; each scan's tables optimized), with its restart markers. The
 //! samples as it makes them: RGB to YCbCr in 16-bit fixed point
 //! (jccolor.c), the edges extended by repeating the last column and row,
-//! chroma halved both ways by averaging each 2x2 square with a bias of 1
-//! and 2 in turn (jcsample.c), then its islow DCT and quantization; the
+//! chroma averaged over the pixels a sample stands for (jcsample.c), with a
+//! bias of 1 and 2 in turn for a 2x2 square and of 0 and 1 for two side by
+//! side, then its islow DCT and quantization; the
 //! blocks an MCU holds past the image zero but for the DC of the block
 //! before them (jccoefct.c).
 //!
@@ -30,12 +31,58 @@ const fdct = @import("fdct.zig");
 const entropy = @import("entropy.zig");
 const huffman = @import("huffman.zig");
 
-pub const Subsampling = enum { @"4:4:4", @"4:2:0" };
+/// How many pixels a sample of colour's chroma stands for.
+pub const Subsampling = enum {
+    /// One.
+    @"4:4:4",
+    /// Two side by side.
+    @"4:2:2",
+    /// Two, one over the other.
+    @"4:4:0",
+    /// Four in a square.
+    @"4:2:0",
+    /// Four side by side.
+    @"4:1:1",
+
+    /// The pixels across and down.
+    fn pixels(s: Subsampling) [2]u8 {
+        return switch (s) {
+            .@"4:4:4" => .{ 1, 1 },
+            .@"4:2:2" => .{ 2, 1 },
+            .@"4:4:0" => .{ 1, 2 },
+            .@"4:2:0" => .{ 2, 2 },
+            .@"4:1:1" => .{ 4, 1 },
+        };
+    }
+};
+
+/// Where restart markers stand: after each a decoder starts anew, so that one
+/// which reads on past damage finds its way again. Without any the file is the
+/// smallest.
+pub const Restart = union(enum) {
+    none,
+    /// After every so many MCUs, the least a scan is coded in: 8 by 8 pixels, or
+    /// with chroma of less resolution as many more as one of its samples
+    /// stands for. None for 0.
+    mcus: u16,
+    /// After every so many rows of a scan's MCUs, or after 65535 MCUs where
+    /// that is less, the most the format counts. None for 0.
+    rows: u16,
+
+    /// The MCUs between two markers in a scan of `across` a row; 0 for none.
+    fn interval(r: Restart, across: u32) u16 {
+        return switch (r) {
+            .none => 0,
+            .mcus => |n| n,
+            .rows => |n| @intCast(@min(@as(u64, n) * across, std.math.maxInt(u16))),
+        };
+    }
+};
 
 pub const Options = struct {
     /// libjpeg's quality, 1 to 100 (0 taken as 1, past 100 as 100).
     quality: u8 = 85,
-    /// Colour's chroma at full resolution, or halved both ways.
+    /// The resolution of colour's chroma: full, or less one way or both.
     subsampling: Subsampling = .@"4:2:0",
     /// Huffman tables made for the image (libjpeg's optimize_coding), or
     /// the standard ones.
@@ -43,6 +90,9 @@ pub const Options = struct {
     /// Progressive scans (libjpeg's jpeg_simple_progression), each with
     /// its own optimized tables.
     progressive: bool = false,
+    /// Restart markers, as libjpeg's restart_interval and restart_in_rows give
+    /// them.
+    restart: Restart = .none,
     /// The ICC profile of the pixels, as `Info.icc` gives a file's, written as
     /// libjpeg's jpeg_write_icc_profile writes it.
     icc: ?[]const u8 = null,
@@ -178,9 +228,9 @@ pub fn encode(gpa: Allocator, writer: *Io.Writer, image: Image.View, options: Op
     }
     if (options.xmp) |packet| if (packet.len > max_segment - markers.xmp_tag.len) return error.UnsupportedXmp;
     const gray = !image.format.hasColour();
-    const halved = !gray and options.subsampling == .@"4:2:0";
+    const across, const down = if (gray) .{ 1, 1 } else options.subsampling.pixels();
     var all = [3]Component{
-        .{ .id = 1, .h = if (halved) 2 else 1, .v = if (halved) 2 else 1, .table = 0 },
+        .{ .id = 1, .h = across, .v = down, .table = 0 },
         .{ .id = 2, .h = 1, .v = 1, .table = 1 },
         .{ .id = 3, .h = 1, .v = 1, .table = 1 },
     };
@@ -203,7 +253,7 @@ pub fn encode(gpa: Allocator, writer: *Io.Writer, image: Image.View, options: Op
         defer gpa.free(full);
         for (comps, 0..) |*c, ci| {
             const plane = full[ci * @as(usize, w) * h ..][0 .. @as(usize, w) * h];
-            const samples = try sampled(gpa, plane, w, h, c, c.h < max_h);
+            const samples = try sampled(gpa, plane, .{ w, h }, c, .{ max_h / c.h, max_v / c.v });
             defer gpa.free(samples);
             c.coefs = try gpa.alloc([64]i16, @as(usize, c.padded_w) * c.padded_h);
             const div: fdct.Divisors = .init(&quant[c.table]);
@@ -235,23 +285,26 @@ pub fn encode(gpa: Allocator, writer: *Io.Writer, image: Image.View, options: Op
     for (comps) |c| try writer.writeAll(&.{ c.id, (c.h << 4) | c.v, c.table });
     if (options.progressive) {
         const scans: []const Scan = if (gray) &gray_scans else &colour_scans;
-        for (scans) |scan| try progressiveScan(writer, comps, scan, mcus_w, mcus_h);
-    } else try sequential(writer, comps, options.optimize, mcus_w, mcus_h);
+        var told: u16 = 0;
+        for (scans) |scan| try progressiveScan(writer, comps, scan, .{ mcus_w, mcus_h }, options.restart, &told);
+    } else try sequential(writer, comps, options.optimize, .{ mcus_w, mcus_h }, options.restart);
     try writer.writeAll(&.{ 0xff, 0xd9 });
 }
 
 /// The one scan of a sequential JPEG: its tables (standard, or optimized
 /// from its symbols), every component interleaved.
-fn sequential(writer: *Io.Writer, comps: []const Component, optimize: bool, mcus_w: u32, mcus_h: u32) Error!void {
+fn sequential(writer: *Io.Writer, comps: []const Component, optimize: bool, mcus: [2]u32, restart: Restart) Error!void {
     const gray = comps.len == 1;
     var dc: [2]entropy.Spec = .{ entropy.dc_luminance, entropy.dc_chrominance };
     var ac: [2]entropy.Spec = .{ entropy.ac_luminance, entropy.ac_chrominance };
+    const every = restart.interval(Order.init(comps, mcus, 0).mcus_w);
     if (optimize) {
         var dc_freq: [2][257]i64 = @splat(@splat(0));
         var ac_freq: [2][257]i64 = @splat(@splat(0));
         var last: [3]i32 = @splat(0);
-        var order: Order = .init(comps, mcus_w, mcus_h);
+        var order: Order = .init(comps, mcus, every);
         while (order.next()) |b| {
+            if (b.restart != null) last = @splat(0);
             count(&order.comps[b.ci].coefs[b.at], last[b.ci], &dc_freq[order.comps[b.ci].table], &ac_freq[order.comps[b.ci].table]);
             last[b.ci] = order.comps[b.ci].coefs[b.at][0];
         }
@@ -267,6 +320,7 @@ fn sequential(writer: *Io.Writer, comps: []const Component, optimize: bool, mcus
         try table(writer, 0x00 | @as(u8, c.table), &dc[c.table]);
         try table(writer, 0x10 | @as(u8, c.table), &ac[c.table]);
     }
+    if (every > 0) try writeInterval(writer, every);
     // SOS: every component, coefficients 0 to 63, no approximation.
     try writer.writeAll(&.{ 0xff, 0xda });
     try writer.writeInt(u16, @intCast(6 + 2 * comps.len), .big);
@@ -278,13 +332,29 @@ fn sequential(writer: *Io.Writer, comps: []const Component, optimize: bool, mcus
     const codes_ac = [2]entropy.Codes{ .init(&ac[0]), .init(&ac[1]) };
     var bits: entropy.Bits = .{ .out = writer };
     var last: [3]i32 = @splat(0);
-    var order: Order = .init(comps, mcus_w, mcus_h);
+    var order: Order = .init(comps, mcus, every);
     while (order.next()) |b| {
         const c = order.comps[b.ci];
+        if (b.restart) |n| {
+            try mark(&bits, n);
+            last = @splat(0);
+        }
         try block(&bits, &c.coefs[b.at], last[b.ci], &codes_dc[c.table], &codes_ac[c.table]);
         last[b.ci] = c.coefs[b.at][0];
     }
     try bits.flush();
+}
+
+/// DRI: the MCUs between two restart markers in the scans that follow.
+fn writeInterval(writer: *Io.Writer, every: u16) Io.Writer.Error!void {
+    try writer.writeAll(&.{ 0xff, 0xdd, 0, 4 });
+    try writer.writeInt(u16, every, .big);
+}
+
+/// RSTn, after the byte at hand.
+fn mark(bits: *entropy.Bits, n: u3) Io.Writer.Error!void {
+    try bits.flush();
+    try bits.out.writeAll(&.{ 0xff, 0xd0 | @as(u8, n) });
 }
 
 /// A scan of a progressive JPEG: its components (indices), its band of
@@ -320,17 +390,19 @@ const gray_scans = [_]Scan{
 };
 
 /// A progressive scan: its symbols counted for its tables (but a DC
-/// refinement's, which has none), its DHT and SOS, then its data.
-fn progressiveScan(writer: *Io.Writer, all: []const Component, scan: Scan, mcus_w: u32, mcus_h: u32) Error!void {
+/// refinement's, which has none), its DHT, DRI where the interval is another
+/// than the one `told` last, and SOS, then its data.
+fn progressiveScan(writer: *Io.Writer, all: []const Component, scan: Scan, mcus: [2]u32, restart: Restart, told: *u16) Error!void {
     var comps: [3]Component = undefined;
     for (scan.comps, 0..) |c, i| comps[i] = all[c];
     const in_scan = comps[0..scan.comps.len];
     const dc_band = scan.ss == 0;
+    const every = restart.interval(Order.init(in_scan, mcus, 0).mcus_w);
     var coder: Coder = .{ .scan = scan };
     if (!(dc_band and scan.ah != 0)) {
         var freq: [2][257]i64 = @splat(@splat(0));
         coder.freq = &freq;
-        try coder.run(in_scan, mcus_w, mcus_h);
+        try coder.run(in_scan, mcus, every);
         var did: [2]bool = .{ false, false };
         var specs: [2]entropy.Spec = undefined;
         for (in_scan) |c| {
@@ -342,6 +414,8 @@ fn progressiveScan(writer: *Io.Writer, all: []const Component, scan: Scan, mcus_
         }
         coder.freq = null;
     }
+    if (every != told.*) try writeInterval(writer, every);
+    told.* = every;
     try writer.writeAll(&.{ 0xff, 0xda });
     try writer.writeInt(u16, @intCast(6 + 2 * in_scan.len), .big);
     try writer.writeByte(@intCast(in_scan.len));
@@ -353,7 +427,7 @@ fn progressiveScan(writer: *Io.Writer, all: []const Component, scan: Scan, mcus_
     try writer.writeAll(&.{ scan.ss, scan.se, (@as(u8, scan.ah) << 4) | scan.al });
     var bits: entropy.Bits = .{ .out = writer };
     coder.bits = &bits;
-    try coder.run(in_scan, mcus_w, mcus_h);
+    try coder.run(in_scan, mcus, every);
     try bits.flush();
 }
 
@@ -375,13 +449,18 @@ const Coder = struct {
 
     const max_correction_bits = 1000;
 
-    fn run(k: *Coder, comps: []const Component, mcus_w: u32, mcus_h: u32) Io.Writer.Error!void {
+    fn run(k: *Coder, comps: []const Component, mcus: [2]u32, every: u16) Io.Writer.Error!void {
         k.last = @splat(0);
         k.eobrun = 0;
         k.be = 0;
         k.table = comps[0].table;
-        var order: Order = .init(comps, mcus_w, mcus_h);
+        var order: Order = .init(comps, mcus, every);
         while (order.next()) |b| {
+            if (b.restart) |n| {
+                try k.endRun();
+                k.last = @splat(0);
+                if (k.freq == null) try mark(k.bits.?, n);
+            }
             const coefs = &comps[b.ci].coefs[b.at];
             if (k.scan.ss == 0) {
                 if (k.scan.ah == 0) try k.dcFirst(coefs, b.ci, comps[b.ci].table) else try k.put(@intCast((coefs[0] >> k.scan.al) & 1), 1);
@@ -526,38 +605,45 @@ fn colour(gpa: Allocator, image: Image.View, n: usize) Error![]u8 {
 }
 
 /// A component's samples over its blocks (`blocks_w` by `blocks_h`, eight
-/// samples each way): `plane` with its last column and row repeated past
-/// the image, or, `halved`, each 2x2 square of it averaged with a bias of
-/// 1 and 2 in turn along each row, the rows past half the image's (rounded
-/// up) repeating the last of them.
-fn sampled(gpa: Allocator, plane: []const u8, w: u32, h: u32, c: *const Component, halved: bool) Allocator.Error![]u8 {
+/// samples each way), each the mean of `by` pixels across and down of `plane`,
+/// which is `size`. Past the image its last column is repeated, and its last row
+/// as far as a sample stands on both; the rows of samples past those repeat the
+/// last of them.
+fn sampled(gpa: Allocator, plane: []const u8, size: [2]u32, c: *const Component, by: [2]u32) Allocator.Error![]u8 {
     const cols = @as(usize, c.blocks_w) * 8;
-    const rows = @as(usize, c.blocks_h) * 8;
-    const out = try gpa.alloc(u8, cols * rows);
-    if (!halved) {
-        for (0..rows) |y| for (0..cols) |x| {
-            out[y * cols + x] = plane[@min(y, h - 1) * w + @min(x, w - 1)];
-        };
-        return out;
-    }
-    const real = (h + 1) / 2;
-    for (0..rows) |y| {
-        if (y >= real) {
-            @memcpy(out[y * cols ..][0..cols], out[(real - 1) * cols ..][0..cols]);
-            continue;
-        }
-        const r0 = 2 * y * w;
-        const r1 = @min(2 * y + 1, h - 1) * w;
-        var bias: u32 = 1;
-        for (0..cols) |x| {
-            const x0 = @min(2 * x, w - 1);
-            const x1 = @min(2 * x + 1, w - 1);
-            const sum = @as(u32, plane[r0 + x0]) + plane[r0 + x1] + plane[r1 + x0] + plane[r1 + x1] + bias;
-            out[y * cols + x] = @intCast(sum >> 2);
-            bias ^= 3;
-        }
+    const out = try gpa.alloc(u8, cols * c.blocks_h * 8);
+    switch (by[0]) {
+        inline 1, 2, 4 => |across| switch (by[1]) {
+            inline 1, 2 => |down| mean(across, down, plane, size, out, cols),
+            else => aegis.assert.never("a sample stands for one pixel or two down"),
+        },
+        else => aegis.assert.never("a sample stands for one pixel, two or four across"),
     }
     return out;
+}
+
+fn mean(comptime across: usize, comptime down: usize, plane: []const u8, size: [2]u32, out: []u8, cols: usize) void {
+    const w: usize = size[0];
+    const h: usize = size[1];
+    // The bias of a sample at an even place, and at an odd one.
+    const bias: [2]u32 = if (across == 2) (if (down == 2) .{ 1, 2 } else .{ 0, 1 }) else @splat(across * down / 2);
+    const real = (h + down - 1) / down;
+    for (0..out.len / cols) |y| {
+        const to = out[y * cols ..][0..cols];
+        if (y >= real) {
+            @memcpy(to, out[(real - 1) * cols ..][0..cols]);
+            continue;
+        }
+        var rows: [down][]const u8 = undefined;
+        for (&rows, 0..) |*r, i| r.* = plane[@min(down * y + i, h - 1) * w ..][0..w];
+        for (to, 0..) |*o, x| {
+            var sum: u32 = bias[x % 2];
+            for (rows) |r| for (0..across) |i| {
+                sum += r[@min(across * x + i, w - 1)];
+            };
+            o.* = @intCast(sum / (across * down));
+        }
+    }
 }
 
 /// Every block of `c` the image covers transformed and quantized; the
@@ -599,14 +685,17 @@ const Order = struct {
     comps: []const Component,
     mcus_w: u32,
     mcus_h: u32,
+    /// The MCUs from one restart to the next; 0 for none.
+    every: u16,
     /// The MCU, the component and the block within it.
     mcu: u64 = 0,
     ci: usize = 0,
     k: u32 = 0,
 
-    fn init(comps: []const Component, mcus_w: u32, mcus_h: u32) Order {
-        if (comps.len == 1) return .{ .comps = comps, .mcus_w = comps[0].blocks_w, .mcus_h = comps[0].blocks_h };
-        return .{ .comps = comps, .mcus_w = mcus_w, .mcus_h = mcus_h };
+    /// `mcus` are the image's, across and down.
+    fn init(comps: []const Component, mcus: [2]u32, every: u16) Order {
+        const across, const down = if (comps.len == 1) .{ comps[0].blocks_w, comps[0].blocks_h } else mcus;
+        return .{ .comps = comps, .mcus_w = across, .mcus_h = down, .every = every };
     }
 
     fn next(o: *Order) ?Block {
@@ -618,7 +707,8 @@ const Order = struct {
         const hh: u32 = if (o.comps.len == 1) 1 else c.h;
         const vv: u32 = if (o.comps.len == 1) 1 else c.v;
         const at = (my * vv + o.k / hh) * c.padded_w + mx * hh + o.k % hh;
-        const out: Block = .{ .ci = o.ci, .at = @intCast(at) };
+        const restarts = o.every > 0 and o.k == 0 and o.ci == 0 and o.mcu > 0 and o.mcu % o.every == 0;
+        const out: Block = .{ .ci = o.ci, .at = @intCast(at), .restart = if (restarts) @truncate(o.mcu / o.every - 1) else null };
         o.k += 1;
         if (o.k == n) {
             o.k = 0;
@@ -632,8 +722,9 @@ const Order = struct {
     }
 };
 
-/// A block of a component, at its index in the component's blocks.
-const Block = struct { ci: usize, at: usize };
+/// A block of a component, at its index in the component's blocks, and the number
+/// of the restart marker before it, if there is one.
+const Block = struct { ci: usize, at: usize, restart: ?u3 };
 
 /// A block's symbols counted, as htest_one_block counts them.
 fn count(coefs: *const [64]i16, last_dc: i32, dc: *[257]i64, ac: *[257]i64) void {

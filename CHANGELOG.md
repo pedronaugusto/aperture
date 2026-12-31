@@ -5,6 +5,14 @@ All notable changes to aperture are documented here. The format follows
 
 ## [Unreleased]
 
+### Breaking
+
+- `jpeg.Subsampling` has three members more: a `switch` over it that names every member names these too.
+
+### Added
+
+- JPEG written at 4:2:2, 4:4:0 and 4:1:1 too (`jpeg.Subsampling`), and with restart markers (`restart`).
+
 ## [0.4.0] - 2026-12-31
 
 ### Breaking

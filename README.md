@@ -15,9 +15,9 @@ JPEG decodes baseline, extended and progressive files (gray, YCbCr, RGB, CMYK, Y
 intervals) to libjpeg-turbo's samples bit for bit. WebP decodes lossless and lossy images (with
 their alpha) to libwebp's pixels bit for bit, and its animations frame for frame as
 WebPAnimDecoder composites them, and is written as an image or an animation, without loss or at a
-quality. JPEG encodes gray, 4:4:4 and 4:2:0 at any quality, with the
-standard Huffman tables, optimized ones or progressive scans, to libjpeg-turbo's files byte for
-byte.
+quality. JPEG encodes gray, or colour at 4:4:4, 4:2:2, 4:4:0, 4:2:0 or 4:1:1, at any quality, with the
+standard Huffman tables, optimized ones or progressive scans, and restart markers where asked, to
+libjpeg-turbo's files byte for byte.
 
 The plain formats go both ways, their encoders allocating nothing: QOI, chunk for chunk as its
 specification's own encoder writes it; Netpbm's PBM, PGM, PPM and PAM, with samples of any

@@ -24,6 +24,7 @@ pub const encode = encode_.encode;
 pub const EncodeOptions = encode_.Options;
 pub const EncodeError = encode_.Error;
 pub const Subsampling = encode_.Subsampling;
+pub const Restart = encode_.Restart;
 /// The optimal Huffman table of symbol counts, as libjpeg-turbo's
 /// jpeg_gen_optimal_table makes it (for testing against it).
 pub const optimalTable = @import("jpeg/entropy.zig").optimal;

@@ -12,8 +12,8 @@ In:
   filter, APNG frames read, the ICC profile handed on. Writing chooses filters per row and the smallest
   lossless colour type the pixels allow.
 - **JPEG** decoding: baseline, extended and progressive; gray, YCbCr, RGB, CMYK and YCCK; every
-  subsampling; restart intervals. Encoding: gray, 4:4:4 and 4:2:0 at any quality, with the standard
-  Huffman tables, optimized ones or progressive scans.
+  subsampling; restart intervals. Encoding: gray, 4:4:4, 4:2:2, 4:4:0, 4:2:0 and 4:1:1 at any
+  quality, with the standard Huffman tables, optimized ones or progressive scans, and restart markers.
 - **GIF** both ways: every frame composited with its disposal and transparency, delays, the loop count; a still
   image or an animation written.
 - **WebP** decoding: lossy (VP8) with its alpha (`ALPH`), lossless (VP8L), animations composited. Encoding: a still
