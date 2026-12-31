@@ -21,9 +21,19 @@
         "aperture"
       ]
     },
+    "zig build docs -- info": {
+      "source": "examples/usage.zig",
+      "region": "info",
+      "imports": []
+    },
     "zig build docs -- part": {
       "source": "examples/usage.zig",
       "region": "part",
+      "imports": []
+    },
+    "zig build docs -- turned": {
+      "source": "examples/usage.zig",
+      "region": "turned",
       "imports": []
     },
     "zig build docs -- plain": {
@@ -39,6 +49,11 @@
     "zig build docs -- icon": {
       "source": "examples/usage.zig",
       "region": "icon",
+      "imports": []
+    },
+    "zig build docs -- pages": {
+      "source": "examples/usage.zig",
+      "region": "pages",
       "imports": []
     },
     "zig build docs -- light": {

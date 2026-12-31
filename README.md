@@ -90,8 +90,12 @@ if (!std.mem.eql(u8, image.pixels, &pixels)) return error.RoundTrip;
 Ask what it is first, of any format: its size, how it is to be turned, its frames, its profile. No pixel is read,
 and a file's reader seeks past those that stand before what is asked for:
 
-<!-- BEGIN GENERATED zig build docs -- header -->
+<!-- BEGIN GENERATED zig build docs -- info -->
 ```zig
+var arena: std.heap.ArenaAllocator = .init(gpa);
+defer arena.deinit();
+const about = try aperture.info(arena.allocator(), &reader, .{});
+if (about.width.raw() > 4096 or about.frames != null) return error.NotWanted;
 ```
 <!-- END GENERATED -->
 

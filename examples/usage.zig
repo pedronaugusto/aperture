@@ -71,12 +71,12 @@ pub fn main(init: std.process.Init) !void {
 
     // What the PNG written first says of itself.
     reader = .fixed(file.written());
-    // --- README:header ---
+    // --- README:info ---
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const about = try aperture.info(arena.allocator(), &reader, .{});
     if (about.width.raw() > 4096 or about.frames != null) return error.NotWanted;
-    // --- README:header ---
+    // --- README:info ---
 
     // In a plain format, straight to the writer.
     // --- README:plain ---
