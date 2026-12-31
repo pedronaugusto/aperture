@@ -69,6 +69,15 @@ pub fn main(init: std.process.Init) !void {
     // --- README:light ---
     if (!std.mem.eql(u8, shown, &.{ 255, 188, 137, 255 })) return error.RoundTrip;
 
+    // What the PNG written first says of itself.
+    reader = .fixed(file.written());
+    // --- README:header ---
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const about = try aperture.info(arena.allocator(), &reader, .{});
+    if (about.width.raw() > 4096 or about.frames != null) return error.NotWanted;
+    // --- README:header ---
+
     // In a plain format, straight to the writer.
     // --- README:plain ---
     try aperture.qoi.encode(&file.writer, image.view(), .{});

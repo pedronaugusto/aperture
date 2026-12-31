@@ -86,7 +86,7 @@ the same bytes. JPEG's transform runs in 32-bit lanes where a block's values are
 | plain | `Source.zig`, `plain.zig`: the reader and the decoder the plain formats share |
 | codecs | `png/`, `jpeg/`, `gif/`, `webp/`, `bmp/`, `tga.zig`, `qoi.zig`, `pnm.zig`, `hdr.zig`, `exr/`, `tiff/`, one namespace per format |
 | pictures | `ico.zig`, over PNG and BMP |
-| root | `aperture.zig`: `detect`, the one-shot `decode`, public names |
+| root | `aperture.zig`: `detect`, `info`, the one-shot `decode`, public names |
 
 Each codec imports only what stands above it in the table; no codec imports another but ICO, whose pictures are
 PNGs and BMPs, and a format a program does not name is dropped by lazy analysis.
@@ -123,6 +123,15 @@ where a text is damaged or passes a limit it is left out and `text_dropped` says
 caption. What is inflated for one left out counts too, so a file cannot make many small chunks cost much. Some writers
 put texts, or EXIF, after a PNG's pixels, where `info` cannot have them yet: `png.Decoder.readRest` reads on to the
 file's end, whether the pixels were read or not.
+
+**Without a decoder** `info` gives the same of a file of any format, for a program that lists pictures or lays them out
+before it shows them. Nine formats have all of it before their pixels, and their decoder's `init` reads that and no
+more. The decoders of the other three read the file whole, so each has an `info` of its own that does not: a WebP's
+goes from chunk to chunk, its images discarded (EXIF, XMP and an animation's later frames stand after them); an ICO's
+goes past the pictures before the best; a TIFF's holds what it reads, up to its directory and what that names, since a
+directory may name what stands before it and a stream does not go back. A discard is a seek where the reader is a
+file's. What is not read is not judged: `info` takes some damaged files that `init` refuses, and says of one that `init`
+takes what `init` does. What `Info` borrows comes from the arena it is given, as there is no decoder to keep it.
 
 **EXIF written** is the caller's block, which holds for the pixels beside it. A block copied beside pixels that `orient`
 turned would have a viewer turn them twice; `setOrientation` sets the tag to `.normal`, in place. Nothing does so

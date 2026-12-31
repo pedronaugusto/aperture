@@ -21,6 +21,9 @@ pub const File = struct {
     /// Where the first directory lies.
     first: u64,
     diagnostic: ?*Diagnostic,
+    /// Where `bytes` are the file's first alone: the furthest byte that was asked
+    /// for past them, and nothing that came of its lack holds.
+    wanted: ?*u64 = null,
 
     pub fn open(bytes: []const u8, diagnostic: ?*Diagnostic) Error!File {
         var f: File = .{ .bytes = bytes, .endian = .little, .big = false, .first = 0, .diagnostic = diagnostic };
@@ -53,8 +56,15 @@ pub const File = struct {
 
     /// `len` bytes from `at` on, or null where they pass the file.
     pub fn slice(f: *const File, at: u64, len: u64) ?[]const u8 {
-        if (at > f.bytes.len or len > f.bytes.len - at) return null;
+        if (at > f.bytes.len or len > f.bytes.len - at) {
+            f.want(at +| len);
+            return null;
+        }
         return f.bytes[@intCast(at)..][0..@intCast(len)];
+    }
+
+    fn want(f: *const File, end: u64) void {
+        if (f.wanted) |w| w.* = @max(w.*, end);
     }
 
     /// The directory at `at`.
@@ -67,6 +77,7 @@ pub const File = struct {
         const count: u64 = if (f.big) f.int(u64, start) else f.int(u16, start);
         const rest = f.bytes[start + head.len ..];
         // The link to the next is left out by some writers.
+        if (count > rest.len / each) f.want(start + head.len +| (count *| each));
         if (count == 0 or count > rest.len / each) return f.fail(error.Invalid, .tiff_directory, at);
         const entries = rest[0 .. @as(usize, @intCast(count)) * each];
         const after = start + head.len + entries.len;

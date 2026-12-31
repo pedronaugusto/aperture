@@ -27,11 +27,11 @@ const Info = @import("../Info.zig");
 const Limits = @import("../Limits.zig");
 const Diagnostic = @import("../Diagnostic.zig");
 const Frames = @import("../Frames.zig");
-const exif = @import("../exif.zig");
 const vp8l = @import("vp8l.zig");
 const vp8 = @import("vp8.zig");
 const alpha = @import("alpha.zig");
 const container = @import("container.zig");
+const Said = @import("Said.zig");
 const demux = @import("demux.zig");
 
 pub const Options = struct {
@@ -80,6 +80,14 @@ pub const Animation = struct {
     scratch: []u8 = &.{},
 };
 
+/// What `Decoder.info` gives, without the images: what lies between the chunks
+/// that say it is read past, a file's `reader` stepping over it. What it borrows is
+/// allocated from `arena`, and freed with it.
+pub fn info(arena: Allocator, reader: *Io.Reader, options: Options) InitError!Info {
+    const said: Said = try .read(arena, reader, options.limits, options.diagnostic);
+    return said.info();
+}
+
 pub const Decoder = struct {
     gpa: Allocator,
     options: Options,
@@ -115,10 +123,7 @@ pub const Decoder = struct {
             .still => |c| .{ c.width, c.height },
             .animation => |a| .{ a.width, a.height },
         };
-        d.width = Image.Dimension.init(size[0]) catch return fail(o, error.Invalid, .dimensions, 0);
-        d.height = Image.Dimension.init(size[1]) catch return fail(o, error.Invalid, .dimensions, 0);
-        const pixels = aegis.units.Count(Limits.Pixel, u64).fromRaw(size[0]).mul(size[1]) catch aegis.assert.never("2^24 by 2^24 pixels fit a u64");
-        if (pixels.compare(o.limits.pixels) == .gt) return fail(o, error.TooLarge, .limit, 0);
+        d.width, d.height = try Said.admit(size, o.limits, o.diagnostic);
         switch (header) {
             .still => |c| d.still = c,
             .animation => |a| d.animation = .{ .demuxed = try demux.demux(gpa, &d.budget, file, a, o.limits.frames.raw(), o.diagnostic) },
@@ -132,34 +137,17 @@ pub const Decoder = struct {
     }
 
     pub fn info(d: *const Decoder) Info {
-        const block = if (d.animation) |a| a.demuxed.exif else d.still.?.exif;
-        const orientation: Info.Orientation = if (block) |b| exif.orientation(b) orelse .normal else .normal;
-        const density = exif.densityBeside(null, block);
-        if (d.animation) |a| return .{
-            .format = .webp,
-            .width = d.width,
-            .height = d.height,
-            .native = .rgba8,
-            .frames = @intCast(a.demuxed.frames.len),
-            .loops = a.demuxed.loops,
-            .orientation = orientation,
-            .icc = a.demuxed.icc,
-            .density = density,
-            .exif = block,
-            .xmp = a.demuxed.xmp,
-        };
-        const c = d.still.?;
-        return .{
-            .format = .webp,
-            .width = d.width,
-            .height = d.height,
-            .native = .rgba8,
-            .orientation = orientation,
-            .icc = c.icc,
-            .density = density,
-            .exif = block,
-            .xmp = c.xmp,
-        };
+        var said: Said = .{ .width = d.width, .height = d.height };
+        if (d.animation) |a| {
+            const m = &a.demuxed;
+            said.frames = @intCast(m.frames.len);
+            said.loops = m.loops;
+            said.icc, said.exif, said.xmp = .{ m.icc, m.exif, m.xmp };
+        } else {
+            const c = &d.still.?;
+            said.icc, said.exif, said.xmp = .{ c.icc, c.exif, c.xmp };
+        }
+        return said.info();
     }
 
     /// An animation's background colour (ANIM's, RGBA), which libwebp's

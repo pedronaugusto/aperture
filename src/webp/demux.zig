@@ -59,7 +59,7 @@ pub const Animation = struct {
 
 const max_image_area: u64 = 1 << 32;
 /// VP8X's flags libwebp defines: ICC, alpha, EXIF, XMP and animation.
-const valid_flags: u8 = 0x3e;
+pub const valid_flags: u8 = 0x3e;
 
 /// `file`'s animation (`header` its VP8X chunk, read by `container.parse`),
 /// its frames' list charged to `budget`, at most `max_frames` of them.

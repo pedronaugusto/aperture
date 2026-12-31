@@ -25,6 +25,59 @@ pub const ReadError = plain.ReadError;
 /// How often a block's rows check their `io` for a cancel.
 const band_rows = 64;
 
+/// What `Decoder.info` gives, `reader` read no further than the first page's
+/// directory and its fields' values lie: past the pixels where they stand before
+/// it, as most writers put them, and what is read is held until then. What it
+/// borrows is allocated from `arena`, and freed with it.
+pub fn info(arena: Allocator, reader: *Io.Reader, options: plain.Options) InitError!Info {
+    var budget: aegis.bounded.Budget(usize) = .init(options.limits.memory.raw());
+    var held: std.ArrayList(u8) = .empty;
+    // The first bytes of either kind of file.
+    var wanted: u64 = 16;
+    var ended = false;
+    while (true) {
+        while (!ended and held.items.len < wanted) {
+            // Never more at once than there is already: a place the file does not have
+            // takes no memory.
+            const step: usize = @intCast(@min(wanted - held.items.len, @max(held.items.len, 4096), budget.remaining()));
+            if (step == 0) {
+                if (options.diagnostic) |p| p.* = .{ .offset = .fromRaw(0), .reason = .limit };
+                return error.TooLarge;
+            }
+            budget.consume(step) catch aegis.assert.never("no more is read than remains");
+            const n = try reader.readSliceShort(try held.addManyAsSlice(arena, step));
+            held.items.len -= step - n;
+            ended = n < step;
+        }
+        wanted = 0;
+        const said = firstInfo(held.items, &wanted, options);
+        if (ended or wanted == 0) return said;
+    }
+}
+
+/// `info` of a file whose first bytes are `bytes`, and by `wanted` how many it
+/// takes to say.
+fn firstInfo(bytes: []const u8, wanted: *u64, options: plain.Options) InitError!Info {
+    var file: directory.File = try .open(bytes, options.diagnostic);
+    file.wanted = wanted;
+    const page: Page = try .read(try file.directory(file.first));
+    try admit(&file, &page, options.limits);
+    return page.info();
+}
+
+/// Refuses a page of more pixels than `limits` allows, its blocks' counted as
+/// they are, not only what of them the page shows.
+fn admit(file: *const directory.File, page: *const Page, limits: Limits) error{TooLarge}!void {
+    const grid: Grid = .of(page);
+    const Pixels = aegis.units.Count(Limits.Pixel, u64);
+    const own: Pixels = .fromRaw(page.width.widen(u64) * page.height.widen(u64));
+    const one = @as(u64, page.block[0]) * page.block[1];
+    const every = std.math.mul(u64, one, @as(u64, grid.across) * grid.down) catch std.math.maxInt(u64);
+    const work = std.math.mul(u64, every, if (page.separate) page.samples else 1) catch std.math.maxInt(u64);
+    const refused = own.compare(limits.pixels) == .gt or Pixels.fromRaw(one).compare(limits.pixels) == .gt or Pixels.fromRaw(work).compare(limits.work) == .gt;
+    if (refused) return file.fail(error.TooLarge, .limit, page.at);
+}
+
 /// Reads a TIFF: the whole file and the first page's directory at `init`, then
 /// any of its pages, any number of times.
 pub const Decoder = struct {
@@ -86,19 +139,6 @@ pub const Decoder = struct {
             at = d.next;
         }
         return list.toOwnedSlice(gpa);
-    }
-
-    /// Refuses a page of more pixels than `limits` allows, its blocks' counted as
-    /// they are, not only what of them the page shows.
-    fn admit(file: *const directory.File, page: *const Page, limits: Limits) error{TooLarge}!void {
-        const grid: Grid = .of(page);
-        const Pixels = aegis.units.Count(Limits.Pixel, u64);
-        const own: Pixels = .fromRaw(page.width.widen(u64) * page.height.widen(u64));
-        const one = @as(u64, page.block[0]) * page.block[1];
-        const every = std.math.mul(u64, one, @as(u64, grid.across) * grid.down) catch std.math.maxInt(u64);
-        const work = std.math.mul(u64, every, if (page.separate) page.samples else 1) catch std.math.maxInt(u64);
-        const refused = own.compare(limits.pixels) == .gt or Pixels.fromRaw(one).compare(limits.pixels) == .gt or Pixels.fromRaw(work).compare(limits.work) == .gt;
-        if (refused) return file.fail(error.TooLarge, .limit, page.at);
     }
 
     /// The first page's, by its directory.

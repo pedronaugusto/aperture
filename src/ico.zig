@@ -73,6 +73,35 @@ pub const Picture = struct {
 /// points to.
 pub const Header = struct { reader: Io.Reader, decoder: png.Decoder };
 
+/// What `Decoder.info` gives, `reader` read no further than the best picture's own
+/// header, and past the pictures before it. What it borrows is allocated from
+/// `arena`, and freed with it.
+pub fn info(arena: Allocator, reader: *Io.Reader, options: DecodeOptions) InitError!Info {
+    var src: Source = .{ .in = reader, .diagnostic = options.diagnostic };
+    var head: [directory_len]u8 = undefined;
+    try src.take(&head);
+    const len = directory_len + @as(usize, std.mem.readInt(u16, head[4..6], .little)) * entry_len;
+    var budget: aegis.bounded.Budget(usize) = .init(options.limits.memory.raw());
+    budget.consume(len) catch return src.fail(error.TooLarge, .limit, 4);
+    const list = try arena.alloc(u8, len);
+    @memcpy(list[0..directory_len], &head);
+    try src.take(list[directory_len..]);
+    // Where the file ends is not known.
+    const pictures = try Decoder.directory(arena, &budget, list, std.math.maxInt(u64), options);
+    const d: Decoder = .{ .gpa = arena, .options = options, .pictures = pictures, .best = Decoder.bestOf(pictures), .file = &.{}, .about = undefined, .header = null, .budget = budget };
+    const p = pictures[d.best];
+    try src.skip(p.at - src.offset);
+    var buffer: [64]u8 = undefined;
+    var own = reader.limited(.limited(p.len), &buffer);
+    const start = own.interface.peek(png_signature.len) catch |err| switch (err) {
+        error.EndOfStream => "",
+        error.ReadFailed => return error.ReadFailed,
+    };
+    if (!std.mem.eql(u8, start, png_signature)) return d.bitmapInfo(&own.interface, p);
+    const one = try d.open(&own.interface, p);
+    return Decoder.pngInfo(&one);
+}
+
 /// Reads an ICO: the whole file and its directory at `init`, then any of its
 /// pictures.
 pub const Decoder = struct {
@@ -100,13 +129,9 @@ pub const Decoder = struct {
         };
         errdefer gpa.free(file);
         budget.consume(file.len) catch return fail(options, error.TooLarge, .limit, 0);
-        const pictures = try directory(gpa, &budget, file, options);
+        const pictures = try directory(gpa, &budget, file, file.len, options);
         errdefer gpa.free(pictures);
-        var best: usize = 0;
-        for (pictures, 0..) |p, i| {
-            if (p.better(pictures[best])) best = i;
-        }
-        var d: Decoder = .{ .gpa = gpa, .options = options, .pictures = pictures, .best = best, .file = file, .about = undefined, .header = null, .budget = budget };
+        var d: Decoder = .{ .gpa = gpa, .options = options, .pictures = pictures, .best = bestOf(pictures), .file = file, .about = undefined, .header = null, .budget = budget };
         try d.readHeader();
         return d;
     }
@@ -116,8 +141,9 @@ pub const Decoder = struct {
         return err;
     }
 
-    /// The directory's entries, each held to the file.
-    fn directory(gpa: Allocator, budget: *aegis.bounded.Budget(usize), file: []const u8, options: DecodeOptions) InitError![]Picture {
+    /// The directory's entries, each held to the file's `length`; `file` has the
+    /// directory at least.
+    fn directory(gpa: Allocator, budget: *aegis.bounded.Budget(usize), file: []const u8, length: u64, options: DecodeOptions) InitError![]Picture {
         if (file.len < directory_len) return fail(options, error.Truncated, .truncated, file.len);
         // Two bytes of nothing, then 1 for an icon; 2 is a cursor.
         if (!std.mem.eql(u8, file[0..4], "\x00\x00\x01\x00")) return fail(options, error.Invalid, .signature, 0);
@@ -140,9 +166,17 @@ pub const Decoder = struct {
                 .at = std.mem.readInt(u32, e[12..16], .little),
             };
             if (p.len == 0 or p.at < after) return fail(options, error.Invalid, .ico_directory, at);
-            if (@as(u64, p.at) + p.len > file.len) return fail(options, error.Truncated, .truncated, at);
+            if (@as(u64, p.at) + p.len > length) return fail(options, error.Truncated, .truncated, at);
         }
         return pictures;
+    }
+
+    fn bestOf(pictures: []const Picture) usize {
+        var best: usize = 0;
+        for (pictures, 0..) |p, i| {
+            if (p.better(pictures[best])) best = i;
+        }
+        return best;
     }
 
     fn sideOf(b: u8) Image.Dimension {
@@ -162,11 +196,7 @@ pub const Decoder = struct {
         const p = d.pictures[d.best];
         if (!d.isPng(p)) {
             var reader: Io.Reader = .fixed(d.bytes(p));
-            var src = d.source(&reader, p);
-            const dib: Dib = try .icon(&src);
-            const header = dib.header();
-            try plain.admit(&src, header, d.options.limits);
-            d.about = .{ .format = .ico, .width = header.width, .height = header.height, .native = .rgba8, .colour = header.colour, .density = header.density };
+            d.about = try d.bitmapInfo(&reader, p);
             return;
         }
         d.budget.consume(@sizeOf(Header)) catch return fail(d.options, error.TooLarge, .limit, p.at);
@@ -178,12 +208,25 @@ pub const Decoder = struct {
         errdefer header.decoder.deinit();
         // What it keeps is this decoder's too.
         d.budget.consume(room - header.decoder.budget.remaining()) catch aegis.assert.never("it had no more than what remained");
-        d.about = header.decoder.info();
-        d.about.format = .ico;
-        // An icon's picture is a still, whatever its PNG has after it.
-        d.about.frames = null;
-        d.about.loops = null;
+        d.about = pngInfo(&header.decoder);
         d.header = header;
+    }
+
+    fn pngInfo(one: *const png.Decoder) Info {
+        var about = one.info();
+        about.format = .ico;
+        // An icon's picture is a still, whatever its PNG has after it.
+        about.frames = null;
+        about.loops = null;
+        return about;
+    }
+
+    fn bitmapInfo(d: *const Decoder, reader: *Io.Reader, p: Picture) InitError!Info {
+        var src = d.source(reader, p);
+        const dib: Dib = try .icon(&src);
+        const header = dib.header();
+        try plain.admit(&src, header, d.options.limits);
+        return .{ .format = .ico, .width = header.width, .height = header.height, .native = .rgba8, .colour = header.colour, .density = header.density };
     }
 
     fn source(d: *const Decoder, reader: *Io.Reader, p: Picture) Source {

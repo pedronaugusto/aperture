@@ -121,6 +121,32 @@ pub const DecodeOptions = struct {
     diagnostic: ?*Diagnostic = null,
 };
 
+/// What `info` can fail with, whichever format the image is in.
+pub const InfoError = png.InitError || gif.InitError || jpeg.InitError || webp.InitError || qoi.InitError || pnm.InitError || tga.InitError || bmp.InitError || ico.InitError || hdr.InitError || exr.InitError || tiff.InitError;
+
+/// What an image's header says, whichever format it is in (told as `decode` tells
+/// it, and `reader`'s buffer as `decode` needs it): what its format's own
+/// `Decoder.info` gives, before a pixel is read. `reader` stands past the header
+/// after it, so a `decode` begins from the start again.
+///
+/// Most formats have all of it before the pixels. Of three it may stand after them,
+/// and `reader` is told to discard what is between, which a file's steps over: a
+/// WebP's EXIF and XMP and the count of its frames, an ICO's best picture, a TIFF's
+/// directory. A TIFF alone is held in memory up to there, as its directory may name
+/// anything before it.
+///
+/// What it borrows, the profile, EXIF, XMP and texts, is allocated from `arena`, as
+/// is whatever reading them took, all within `Limits.memory`; nothing else frees it.
+pub fn info(arena: Allocator, reader: *Io.Reader, options: DecodeOptions) InfoError!Info {
+    switch (try formatOf(reader, options)) {
+        inline .webp, .ico, .tiff => |f| return @field(@This(), @tagName(f)).info(arena, reader, .{ .limits = options.limits, .diagnostic = options.diagnostic }),
+        inline else => |f| {
+            const d: @field(@This(), @tagName(f)).Decoder = try .init(arena, reader, .{ .limits = options.limits, .diagnostic = options.diagnostic });
+            return d.info();
+        },
+    }
+}
+
 /// What `decode` can fail with, whichever format the image is in.
 /// `DecodeOptions.diagnostic` says where the bytes were refused and why.
 pub const DecodeError = png.InitError || png.ReadError || gif.InitError || gif.ReadError || jpeg.InitError || jpeg.ReadError || webp.InitError || webp.ReadError || qoi.InitError || qoi.ReadError || pnm.InitError || pnm.ReadError || tga.InitError || tga.ReadError || bmp.InitError || bmp.ReadError || ico.InitError || ico.ReadError || hdr.InitError || hdr.ReadError || exr.InitError || exr.ReadError || tiff.InitError || tiff.ReadError;

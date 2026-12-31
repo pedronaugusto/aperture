@@ -8,6 +8,8 @@ const decode_ = @import("webp/decode.zig");
 /// Reads a WebP: the whole file and its container (an animation's chunks)
 /// at `init`, then the image or its frames.
 pub const Decoder = decode_.Decoder;
+/// What a WebP's chunks say, its images read past.
+pub const info = decode_.info;
 pub const DecodeOptions = decode_.Options;
 pub const InitError = decode_.InitError;
 pub const ReadError = decode_.ReadError;
@@ -38,6 +40,7 @@ test {
     _ = @import("webp/alpha.zig");
     _ = @import("webp/container.zig");
     _ = @import("webp/demux.zig");
+    _ = @import("webp/Said.zig");
     _ = decode_;
     _ = encode_;
 }

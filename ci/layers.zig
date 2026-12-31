@@ -41,6 +41,7 @@ pub const layers: []const gantry.rules.Layer = &.{
     .{ .name = "webp alpha", .patterns = &.{"src/webp/alpha.zig"} },
     .{ .name = "webp container", .patterns = &.{"src/webp/container.zig"} },
     .{ .name = "webp demux", .patterns = &.{"src/webp/demux.zig"} },
+    .{ .name = "webp headers", .patterns = &.{"src/webp/Said.zig"} },
     .{ .name = "webp codecs", .patterns = &.{ "src/webp/decode.zig", "src/webp/encode.zig" } },
     .{ .name = "webp", .patterns = &.{"src/webp.zig"} },
     .{ .name = "public", .patterns = &.{"src/aperture.zig"} },

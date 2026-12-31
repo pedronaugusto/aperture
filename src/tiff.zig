@@ -9,6 +9,7 @@ const encode_ = @import("tiff/encode.zig");
 const plain = @import("plain.zig");
 
 pub const Decoder = decode_.Decoder;
+pub const info = decode_.info;
 pub const DecodeOptions = plain.Options;
 pub const InitError = decode_.InitError;
 pub const ReadError = decode_.ReadError;

@@ -17,6 +17,8 @@ All notable changes to aperture are documented here. The format follows
 - `tiff`: TIFF read, any page, in strips or tiles, of 1 to 16 bits or floats, by PackBits, LZW, Deflate, JPEG or the
   facsimile codings, BigTIFF too; and written, of any number of pages, whole numbers or floats. `detect` and `decode`
   know it.
+- `info`: what the header of a file of any format says, with no pixel read; `webp.info`, `ico.info` and `tiff.info` are
+  the same of one format.
 - `jpeg.transform`: a JPEG turned, mirrored or cut without loss, upright by its EXIF block, its metadata kept.
 - `jpeg.DecodeOptions.scale`: a JPEG decoded at a half, a quarter or an eighth of its size, in less memory and time.
 - JPEG written at 4:2:2, 4:4:0 and 4:1:1 too (`jpeg.Subsampling`), and with restart markers (`restart`).

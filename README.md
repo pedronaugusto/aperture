@@ -87,6 +87,14 @@ if (!std.mem.eql(u8, image.pixels, &pixels)) return error.RoundTrip;
 ```
 <!-- END GENERATED -->
 
+Ask what it is first, of any format: its size, how it is to be turned, its frames, its profile. No pixel is read,
+and a file's reader seeks past those that stand before what is asked for:
+
+<!-- BEGIN GENERATED zig build docs -- header -->
+```zig
+```
+<!-- END GENERATED -->
+
 Take a part of it, a view of the same pixels that every call here takes as it takes a whole image:
 
 <!-- BEGIN GENERATED zig build docs -- part -->
