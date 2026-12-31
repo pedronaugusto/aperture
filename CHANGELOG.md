@@ -7,11 +7,16 @@ All notable changes to aperture are documented here. The format follows
 
 ### Breaking
 
+- `aperture.Format`, which is `Info.Format`, has the member `tiff`, and `Diagnostic.Reason` six for it, from
+  `tiff_directory` to `tiff_block`: a `switch` over either that names every member names these too.
 - `jpeg.Subsampling` has three members more: a `switch` over it that names every member names these too.
 - `png.Encoder.mode` is gone: a `png.Encoder` keeps the `filter` its options come to.
 
 ### Added
 
+- `tiff`: TIFF read, any page, in strips or tiles, of 1 to 16 bits or floats, by PackBits, LZW, Deflate, JPEG or the
+  facsimile codings, BigTIFF too; and written, of any number of pages, whole numbers or floats. `detect` and `decode`
+  know it.
 - `jpeg.transform`: a JPEG turned, mirrored or cut without loss, upright by its EXIF block, its metadata kept.
 - `jpeg.DecodeOptions.scale`: a JPEG decoded at a half, a quarter or an eighth of its size, in less memory and time.
 - JPEG written at 4:2:2, 4:4:0 and 4:1:1 too (`jpeg.Subsampling`), and with restart markers (`restart`).

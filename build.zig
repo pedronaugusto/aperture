@@ -42,6 +42,7 @@ pub fn dev(b: *std.Build, tools: type) void {
     root.addAnonymousImport("jpeg-turned.txt", .{ .root_source_file = p.path("testdata/jpeg-turned.txt") });
     root.addAnonymousImport("jpeg-layouts.txt", .{ .root_source_file = p.path("testdata/jpeg-layouts.txt") });
     root.addAnonymousImport("light.corpus", .{ .root_source_file = p.path("testdata/light.corpus") });
+    root.addAnonymousImport("tiff.corpus", .{ .root_source_file = p.path("testdata/tiff.corpus") });
     // Wuffs's own test images (google/wuffs b36a81d, test/data).
     for ([_][]const u8{ "animated-red-blue.apng", "animated-red-blue.000000.nie", "animated-red-blue.000001.nie", "animated-red-blue.000002.nie", "animated-red-blue.000003.nie", "apng-skip-idat.png", "muybridge.apng" }) |name| {
         root.addAnonymousImport(name, .{ .root_source_file = p.path(b.fmt("testdata/{s}", .{name})) });

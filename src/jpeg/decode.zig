@@ -181,6 +181,9 @@ pub const Decoder = struct {
     exif: ?[]u8 = null,
     xmp: ?[]u8 = null,
     adobe: ?u8 = null,
+    /// Private: the colour model that the file around this one says, whatever this
+    /// says of its own.
+    said: ?Info.ColourModel = null,
     /// The ICC profile, once every chunk of it is read.
     icc: ?[]const u8 = null,
     profile: Profile = .{},
@@ -498,6 +501,7 @@ pub const Decoder = struct {
     /// says RGB or the components are named R, G, B; for four, CMYK or
     /// YCCK as Adobe's transform says, inverted where Adobe's marker is.
     fn model(d: *const Decoder) Info.ColourModel {
+        if (d.said) |m| return m;
         return switch (d.count) {
             1 => .{ .kind = .gray },
             3 => blk: {

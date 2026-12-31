@@ -1,5 +1,5 @@
 {
-  "site": {"description": "Image codecs for Zig: PNG, JPEG, GIF, WebP, BMP, ICO, TGA, QOI, PNM, Radiance HDR and OpenEXR both ways, streaming with limits charged up front", "category": "graphics", "license": "MIT AND IJG AND BSD-3-Clause"},
+  "site": {"description": "Image codecs for Zig: PNG, JPEG, GIF, WebP, BMP, ICO, TGA, QOI, PNM, TIFF, Radiance HDR and OpenEXR both ways, streaming with limits charged up front", "category": "graphics", "license": "MIT AND IJG AND BSD-3-Clause"},
   "policy": "family",
   "test_dependencies": [],
   "shipped": {

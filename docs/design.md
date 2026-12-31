@@ -1,6 +1,6 @@
 # Design
 
-aperture is image codecs for Zig: PNG, APNG, JPEG, GIF, WebP, BMP, TGA, QOI, PNM, ICO, Radiance HDR and OpenEXR both ways,
+aperture is image codecs for Zig: PNG, APNG, JPEG, GIF, WebP, BMP, TGA, QOI, PNM, ICO, TIFF, Radiance HDR and OpenEXR both ways,
 pixel conversion, scaling and palette quantization. This describes the
 implementation in this repository; change it with the code.
 
@@ -20,10 +20,11 @@ In:
 - **WebP** decoding: lossy (VP8) with its alpha (`ALPH`), lossless (VP8L), animations composited. Encoding: a still
   image or an animation, lossless or lossy, the alpha of either exact.
 - **BMP, TGA, QOI, PNM and ICO** both ways: what each holds is under "The plain formats".
+- **TIFF** both ways, every page: under "TIFF".
 - **Radiance HDR and OpenEXR** both ways, read to light in floats or as a screen shows it: under "Float pictures".
 - **What a file says beside its pixels:** its ICC profile, its colour space, its density, its EXIF block, its XMP
   packet and a PNG's texts, handed on; the profile, EXIF and XMP written into a PNG, a JPEG or a WebP, the density
-  into the first two and a BMP, texts into a PNG.
+  into the first two and a BMP, texts into a PNG; profile, XMP and density into a TIFF.
 - **Pixels:** a view of a rectangle of an image, conversion between pixel formats (BGRA, premultiplied alpha,
   sRGB and linear transfer, 16 and 8 bits, compositing over a background), EXIF orientation applied on request,
   separable resampling (nearest, box, triangle, Catmull-Rom, Mitchell, Lanczos-3, optionally in linear light),
@@ -41,7 +42,10 @@ Out, by decision:
   colour space that only its own tools write.
 - Tone curves, which are a look and so the renderer's, and scaling a float picture, which a GPU that takes one does.
 
-Not there yet: AVIF, HEIC, JPEG XL and TIFF.
+- Of TIFF: raw samples of YCbCr or CIELab, signed whole numbers, inks other than CMYK's four, JPEG as version 6 of the
+  format had it, ZSTD and WebP inside one. Each is refused by name.
+
+Not there yet: AVIF, HEIC and JPEG XL.
 
 ## Architecture
 
@@ -80,7 +84,7 @@ the same bytes. JPEG's transform runs in 32-bit lanes where a block's values are
 | pixels | `convert.zig`, `resize.zig`, `quantize.zig`, `orient.zig`, `render.zig` |
 | frames | `Frames.zig` |
 | plain | `Source.zig`, `plain.zig`: the reader and the decoder the plain formats share |
-| codecs | `png/`, `jpeg/`, `gif/`, `webp/`, `bmp/`, `tga.zig`, `qoi.zig`, `pnm.zig`, `hdr.zig`, `exr/`, one namespace per format |
+| codecs | `png/`, `jpeg/`, `gif/`, `webp/`, `bmp/`, `tga.zig`, `qoi.zig`, `pnm.zig`, `hdr.zig`, `exr/`, `tiff/`, one namespace per format |
 | pictures | `ico.zig`, over PNG and BMP |
 | root | `aperture.zig`: `detect`, the one-shot `decode`, public names |
 
@@ -229,6 +233,29 @@ a pixel, as a picture may bring hundreds of channels that nobody asked for. The 
 4096 at the most. A block's unpacked size is known from the header, and packed bytes that are more than it, or come to
 other than it, are `Invalid`.
 
+## TIFF
+
+A TIFF is a chain of directories, each a page, that lie anywhere in the file, most after the pixels. So the file is
+read whole, held to `Limits.memory`, and each directory found at `init`: `Decoder.pages` counts them, `pageInfo` and
+`decodePage` give any, any number of times. `Limits.frames` bounds them, and together they are no longer than the file,
+which ends a chain that comes back to itself. A directory past the first that is not there ends the file.
+
+- A page is strips or tiles, its samples side by side or each kind apart, in either byte order, with offsets of 32 bits or
+  64 (BigTIFF). Every offset and count is held to the file before it is used. A block of no bytes is black, as libtiff
+  has it; one that decodes to too little is `Invalid`.
+- Samples: gray, RGB, a palette or CMYK (shown as RGB, as a JPEG's are) of 1 to 16 bits, and gray or RGB in floats of 16,
+  32 or 64, which are light: `decodeFloat` gives them, `decode` shows them. Alpha is straight, or multiplied in: of
+  8-bit RGB it stays so, `rgba8_premultiplied`; of any other it is divided out. Samples past colour and alpha are skipped.
+- Compression: none, PackBits, LZW, Deflate by both its numbers, JPEG, and the facsimile codings of one bit, by rows,
+  group 3 and group 4; bytes that start at their lowest bit; both predictors.
+- A block that is a JPEG goes through aperture's own decoder, the page's tables put before it and its colour space the
+  page's, whatever the JPEG says of its own.
+
+**Written.** Little-endian, offsets of 32 bits, so a file past 4 GiB is `TooLarge`. Strips hold about 64 KiB, and a page's
+directory stands before them. It says where the next page is, so a page is held, packed, until there is one or
+`finish`. Whole numbers of 8 or 16 bits and floats of 16 or 32, by PackBits, LZW or Deflate, the last two with a predictor;
+none of them loses anything. A picture whose every pixel is opaque has no alpha in the file.
+
 ## The plain formats
 
 BMP, TGA, QOI and PNM are one thing four times: a header, then rows, each decoded from the bytes after the last.
@@ -320,7 +347,9 @@ read back by those decoders to the pixels given: any picture and animation the t
 again. A WebP with loss is held to its size, its exact alpha, and a greatest distance from the pixels given. Radiance HDR decodes to the floats OpenCV reads, and OpenEXR to those of its own library, bit for bit but for DWAA and
 DWAB: of files that library and ffmpeg wrote, by lines and tiles, in every compression, half and float. Windows, several
 parts, levels and colour at fewer pixels are held to files made up in the tests. What is written is read back by those
-decoders to the same floats, or for an HDR the nearest it has. The plain formats are held to files
+decoders to the same floats, or for an HDR the nearest it has. TIFF reads files libtiff wrote in every
+coding and layout to the samples they were made of, and what aperture writes is read back to the pixels given. The plain
+formats are held to files
 worked out by hand from their specifications, and to round trips. The decoders' properties run under Zig's
 fuzzer nightly.
 

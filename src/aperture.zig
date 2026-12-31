@@ -52,6 +52,8 @@ pub const pnm = @import("pnm.zig");
 pub const hdr = @import("hdr.zig");
 /// OpenEXR, both ways: a picture of light.
 pub const exr = @import("exr.zig");
+/// TIFF, both ways.
+pub const tiff = @import("tiff.zig");
 /// TGA, both ways.
 pub const tga = @import("tga.zig");
 
@@ -83,6 +85,10 @@ pub fn detect(prefix: []const u8) ?Format {
     if (std.mem.startsWith(u8, prefix, "qoif")) return .qoi;
     if (std.mem.startsWith(u8, prefix, "#?RADIANCE\n") or std.mem.startsWith(u8, prefix, "#?RGBE\n")) return .hdr;
     if (std.mem.startsWith(u8, prefix, "\x76\x2f\x31\x01")) return .exr;
+    // Its order of bytes, then 42, or 43 where its offsets are of 64 bits.
+    for ([_][]const u8{ "II\x2a\x00", "MM\x00\x2a", "II\x2b\x00\x08\x00\x00\x00", "MM\x00\x2b\x00\x08\x00\x00" }) |start| {
+        if (std.mem.startsWith(u8, prefix, start)) return .tiff;
+    }
     if (isPnm(prefix)) return .pnm;
     // An icon's type, with a picture in it.
     if (prefix.len >= 6 and std.mem.eql(u8, prefix[0..4], "\x00\x00\x01\x00") and !std.mem.eql(u8, prefix[4..6], "\x00\x00")) return .ico;
@@ -117,7 +123,7 @@ pub const DecodeOptions = struct {
 
 /// What `decode` can fail with, whichever format the image is in.
 /// `DecodeOptions.diagnostic` says where the bytes were refused and why.
-pub const DecodeError = png.InitError || png.ReadError || gif.InitError || gif.ReadError || jpeg.InitError || jpeg.ReadError || webp.InitError || webp.ReadError || qoi.InitError || qoi.ReadError || pnm.InitError || pnm.ReadError || tga.InitError || tga.ReadError || bmp.InitError || bmp.ReadError || ico.InitError || ico.ReadError || hdr.InitError || hdr.ReadError || exr.InitError || exr.ReadError;
+pub const DecodeError = png.InitError || png.ReadError || gif.InitError || gif.ReadError || jpeg.InitError || jpeg.ReadError || webp.InitError || webp.ReadError || qoi.InitError || qoi.ReadError || pnm.InitError || pnm.ReadError || tga.InitError || tga.ReadError || bmp.InitError || bmp.ReadError || ico.InitError || ico.ReadError || hdr.InitError || hdr.ReadError || exr.InitError || exr.ReadError || tiff.InitError || tiff.ReadError;
 
 /// One-shot: the format from the first bytes, or as `options` names it, its
 /// header, then the whole image (an icon's largest) converted to `want`. `io` is checked for a
@@ -158,8 +164,8 @@ pub fn decodeFloat(gpa: Allocator, io: Io, reader: *Io.Reader, want: FloatImage.
         inline else => |f| {
             var d: @field(@This(), @tagName(f)).Decoder = try .init(gpa, reader, .{ .limits = options.limits, .diagnostic = options.diagnostic });
             defer d.deinit();
-            if (@hasDecl(@TypeOf(d), "decodeFloat")) return d.decodeFloat(io, want);
             const header = d.info();
+            if (@hasDecl(@TypeOf(d), "decodeFloat")) if (header.float != null) return d.decodeFloat(io, want);
             const size = FloatImage.sizeOf(want, header.width, header.height);
             if (size == null or aegis.units.Bytes(usize).fromRaw(size.?).compare(options.limits.memory) == .gt) {
                 if (options.diagnostic) |p| p.* = .{ .offset = .fromRaw(0), .reason = .limit };
@@ -215,6 +221,7 @@ test {
     _ = ico;
     _ = hdr;
     _ = exr;
+    _ = tiff;
     _ = FloatImage;
     _ = render_;
     _ = @import("Source.zig");

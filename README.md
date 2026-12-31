@@ -1,7 +1,7 @@
 # aperture
 
-aperture: image codecs for Zig: PNG, APNG, JPEG, GIF, WebP, BMP, ICO, TGA, QOI, PNM, Radiance HDR and OpenEXR
-both ways, pixel conversion, scaling and palette quantization.
+aperture: image codecs for Zig: PNG, APNG, JPEG, GIF, WebP, BMP, ICO, TGA, QOI, PNM, TIFF, Radiance HDR
+and OpenEXR both ways, pixel conversion, scaling and palette quantization.
 Every decoder reads from a std.Io.Reader, the header before any pixel, and holds every allocation
 and every unit of work to limits charged before they are spent, so an untrusted image can't buy unbounded
 memory or time. Built on warp (zlib and LZW) and aegis.
@@ -25,6 +25,11 @@ specification's own encoder writes it; Netpbm's PBM, PGM, PPM and PAM, with samp
 maximum read; TGA, colour-mapped, true-colour or gray, run-length coded or not; and BMP, of any
 of its headers and depths, with bit masks and run-length coding read. ICO lists its pictures and
 decodes any of them, PNG or bitmap with its mask, and is written of as many as are given.
+
+TIFF gives any of its pages to the pixels libtiff reads: strips or tiles, in either byte order, past
+4 GiB too, gray, RGB, palettes and CMYK of 1 to 16 bits, floats of 16 to 64, with alpha, stored or by
+PackBits, LZW, Deflate, JPEG or the facsimile codings. It is written of as many pages as are given,
+stored or by the first three.
 
 Radiance HDR and OpenEXR are read as what they hold, light in 16 or 32-bit floats, or as a screen shows
 it: OpenEXR by scan lines or tiles, in every one of its compressions, any of its parts and layers, to
@@ -139,7 +144,27 @@ for (icon.pictures, 0..) |picture, i| {
 ```
 <!-- END GENERATED -->
 
-A Radiance HDR or an OpenEXR holds light, with no greatest value. `decode` shows it as a screen
+Pages of a TIFF, written and read:
+
+<!-- BEGIN GENERATED zig build docs -- pages -->
+```zig
+var scans: std.Io.Writer.Allocating = .init(gpa);
+defer scans.deinit();
+var writer: aperture.tiff.Encoder = .init(gpa, &scans.writer);
+defer writer.deinit();
+for ([_]aperture.View{ view, part }) |page| try writer.addPage(page, .{ .compression = .lzw });
+try writer.finish();
+reader = .fixed(scans.written());
+var document: aperture.tiff.Decoder = try .init(gpa, &reader, .{});
+defer document.deinit();
+for (0..document.pages) |i| {
+    var page = try document.decodePage(io, i, .rgba8);
+    defer page.deinit();
+}
+```
+<!-- END GENERATED -->
+
+A Radiance HDR, an OpenEXR or a TIFF of floats holds light, with no greatest value. `decode` shows it as a screen
 would; `decodeFloat` gives the light itself, four floats a pixel as a GPU's texture takes them, and
 `render` shows it at any exposure:
 
@@ -218,7 +243,7 @@ hands the ICC profile and what else a file says of its colours to the caller.
 ## Built with
 
 - [Zig](https://ziglang.org) 0.17.1 and its standard library.
-- [warp](https://github.com/pedronaugusto/warp): zlib both ways, CRC-32, and GIF's LZW.
+- [warp](https://github.com/pedronaugusto/warp): zlib both ways, CRC-32, and GIF's and TIFF's LZW.
 - [aegis](https://github.com/pedronaugusto/aegis): ranged dimensions, units, budgets and
   contracts.
 - [bay](https://github.com/pedronaugusto/bay) runs aperture's development;

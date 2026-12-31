@@ -24,6 +24,7 @@ test {
     _ = @import("testing/ico_test.zig");
     _ = @import("testing/hdr_test.zig");
     _ = @import("testing/exr_test.zig");
+    _ = @import("testing/tiff_test.zig");
     _ = @import("testing/light_encode_test.zig");
     _ = @import("testing/properties_test.zig");
     _ = @import("testing/cancel_test.zig");

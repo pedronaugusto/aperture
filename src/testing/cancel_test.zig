@@ -86,6 +86,8 @@ test "every cancel point of each format's decode returns Canceled, with nothing 
         // Lossless (VP8L's pixels) and lossy (VP8's macroblock rows).
         .{ .corpus = @embedFile("webp.corpus"), .name = "lossless_color_transform" },
         .{ .corpus = @embedFile("webp.corpus"), .name = "vp80-00-comprehensive-008" },
+        // A tile at a time.
+        .{ .corpus = @embedFile("tiff.corpus"), .name = "rgb 8 -c zip:2 -t -w 16 -l 16" },
     };
     for (cases) |case| {
         const points = try everyCancel(record(case.corpus, case.name));

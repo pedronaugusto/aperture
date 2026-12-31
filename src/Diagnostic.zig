@@ -143,6 +143,23 @@ pub const Reason = enum {
     /// would be uncompressed.
     exr_block,
 
+    // TIFF.
+    /// A page's directory that passes the file, that has no field, or that leads
+    /// back to one before it.
+    tiff_directory,
+    /// A field that a page has to have and does not, or one of values that it
+    /// cannot have.
+    tiff_field,
+    /// Unsupported: a compression aperture does not read.
+    tiff_compression,
+    /// Unsupported: a colour space, or a set of inks, aperture does not read.
+    tiff_colour,
+    /// Unsupported: samples of a kind, a depth or a number aperture does not
+    /// read; Invalid, fewer than the colour space has.
+    tiff_samples,
+    /// A strip or a tile that passes the file, or that is listed nowhere.
+    tiff_block,
+
     // TGA.
     /// A colour map type past 1 (Invalid), or rows stored interleaved
     /// (Unsupported).

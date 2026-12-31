@@ -101,6 +101,23 @@ pub fn main(init: std.process.Init) !void {
     _ = try aperture.jpeg.transform(gpa, io, &reader, &turned.writer, .{ .turn = .rotate_90 });
     // --- README:turned ---
 
+    // Both as the pages of one file.
+    // --- README:pages ---
+    var scans: std.Io.Writer.Allocating = .init(gpa);
+    defer scans.deinit();
+    var writer: aperture.tiff.Encoder = .init(gpa, &scans.writer);
+    defer writer.deinit();
+    for ([_]aperture.View{ view, part }) |page| try writer.addPage(page, .{ .compression = .lzw });
+    try writer.finish();
+    reader = .fixed(scans.written());
+    var document: aperture.tiff.Decoder = try .init(gpa, &reader, .{});
+    defer document.deinit();
+    for (0..document.pages) |i| {
+        var page = try document.decodePage(io, i, .rgba8);
+        defer page.deinit();
+    }
+    // --- README:pages ---
+
     // Both as an icon, and the small one of it.
     // --- README:icon ---
     var icons: std.Io.Writer.Allocating = .init(gpa);
