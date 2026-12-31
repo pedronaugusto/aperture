@@ -4,6 +4,8 @@
 //! passes, a `long` within them), so the samples are libjpeg-turbo's bit
 //! for bit. A sample is the result's low 10 bits as a signed value, plus
 //! 128, clamped to 0..255: libjpeg's range-limit table, wraparound and all.
+//! Of a block's 8 by 8 samples 4 by 4, 2 by 2 or one, for a smaller image, are
+//! its reduced transforms' (jidctred.c), in the same arithmetic.
 
 const const_bits = 13;
 const pass1_bits = 2;
@@ -101,6 +103,52 @@ pub fn islow(coefs: *const [64]i16, quant: *const [64]u16, out: []u8, stride: us
     if (flat(coefs, quant)) |level| {
         for (0..8) |row| out[row * stride ..][0..8].* = @splat(level);
     } else if (!lanes(coefs, quant, out, stride)) exact(coefs, quant, out, stride);
+}
+
+/// The samples of `coefs`, `side` by `side` of them: 8, 4, 2 or 1.
+pub fn of(side: u4, coefs: *const [64]i16, quant: *const [64]u16, out: []u8, stride: usize) void {
+    switch (side) {
+        8 => islow(coefs, quant, out, stride),
+        4 => reduced(4, coefs, quant, out, stride),
+        2 => reduced(2, coefs, quant, out, stride),
+        else => out[0] = limit(descale(@as(i64, int(@as(i64, coefs[0]) * quant[0])), 3)),
+    }
+}
+
+/// `n` by `n` samples. The columns that a pass of `n` results has no weight for
+/// are not taken.
+fn reduced(comptime n: u4, coefs: *const [64]i16, quant: *const [64]u16, out: []u8, stride: usize) void {
+    if (flat(coefs, quant)) |level| {
+        for (0..n) |row| @memset(out[row * stride ..][0..n], level);
+        return;
+    }
+    // Left of the point beside `const_bits`, in each pass.
+    const more = if (n == 4) 1 else 2;
+    var work: [n][8]i64 = undefined;
+    for (if (n == 4) [_]usize{ 0, 1, 2, 3, 5, 6, 7 } else [_]usize{ 0, 1, 3, 5, 7 }) |col| {
+        var in: [8]i64 = undefined;
+        for (0..8) |r| in[r] = int(@as(i64, coefs[r * 8 + col]) * quant[r * 8 + col]);
+        for (&work, shrunk(n, in)) |*w, o| w[col] = int(descale(o, const_bits - pass1_bits + more));
+    }
+    for (&work, 0..) |*w, row| {
+        w[if (n == 4) 4 else 2] = 0;
+        for (out[row * stride ..][0..n], shrunk(n, w.*)) |*s, o| s.* = limit(descale(o, const_bits + pass1_bits + 3 + more));
+    }
+}
+
+/// jidctred.c's passes: 4 results of the 8 values but the fifth, or 2 of the
+/// first and the odd ones.
+inline fn shrunk(comptime n: u4, in: [8]i64) [n]i64 {
+    if (n == 2) {
+        const even = in[0] << (const_bits + 2);
+        const odd = in[7] * -5906 + in[5] * 6967 + in[3] * -10426 + in[1] * 29692;
+        return .{ even + odd, even - odd };
+    }
+    const middle = in[0] << (const_bits + 1);
+    const even = in[2] * fix_1_847759065 - in[6] * fix_0_765366865;
+    const inner = in[7] * -1730 + in[5] * 11893 + in[3] * -17799 + in[1] * 8697;
+    const outer = in[7] * -4176 + in[5] * -4926 + in[3] * fix_0_899976223 + in[1] * fix_2_562915447;
+    return .{ middle + even + outer, middle - even + inner, middle - even - inner, middle + even - outer };
 }
 
 /// The one sample of a block whose DC alone is not 0, or null for another.

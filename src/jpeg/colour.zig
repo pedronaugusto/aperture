@@ -9,14 +9,17 @@
 const std = @import("std");
 
 /// A component's samples: `width` by `height` of them, rows `stride`
-/// apart, with `h` and `v` its sampling factors.
+/// apart, each standing for `across` by `down` pixels of the image.
 pub const Plane = struct {
     samples: []const u8,
     stride: usize,
     width: usize,
     height: usize,
-    h: u4,
-    v: u4,
+    across: u4,
+    down: u4,
+    /// Whether what lies between two samples is made of both: libjpeg does so but
+    /// where a block is one sample.
+    smooth: bool = true,
 
     fn row(p: Plane, y: usize) []const u8 {
         return p.samples[y * p.stride ..][0..p.stride];
@@ -34,16 +37,17 @@ pub fn supported(h: u4, v: u4, hmax: u4, vmax: u4) bool {
     return hmax % h == 0 and vmax % v == 0;
 }
 
-/// Row `y` of the image as `p` gives it, brought to `hmax` by `vmax`
-/// sampling, which `supported` allows: `into.len` samples of it, made in
+/// Row `y` of the image as `p` gives it: `into.len` samples of it, made in
 /// `into`, or the plane's own where they are the image's already.
-pub fn line(p: Plane, hmax: u4, vmax: u4, y: usize, into: []u8) []const u8 {
-    const hx = hmax / p.h;
-    const vx = vmax / p.v;
+pub fn line(p: Plane, y: usize, into: []u8) []const u8 {
+    const hx = p.across;
+    const vx = p.down;
     if (hx == 1 and vx == 1) return p.row(y)[0..into.len];
     // The nearer row of two, and the one past it.
     const near = p.row(y / vx);
-    if (vx == 2 and (hx == 1 or (hx == 2 and p.width > 2))) {
+    if (!p.smooth) {
+        box(near, hx, into);
+    } else if (vx == 2 and (hx == 1 or (hx == 2 and p.width > 2))) {
         const below = y % 2 == 1;
         const far = p.clamped(@as(isize, @intCast(y / 2)) + @as(isize, if (below) 1 else -1));
         // libjpeg's h1v2 is fancy at every width.

@@ -12,7 +12,7 @@ PngSuite decodes to Wuffs's pixels bit for bit. GIF decodes every frame composit
 transparency, delay and loop count, frame for frame as Wuffs composites Wuffs's test GIFs, and is
 written as a still image or an animation, each frame only what changed.
 JPEG decodes baseline, extended and progressive files (gray, YCbCr, RGB, CMYK, YCCK, restart
-intervals) to libjpeg-turbo's samples bit for bit. WebP decodes lossless and lossy images (with
+intervals) to libjpeg-turbo's samples bit for bit, whole or at a half, a quarter or an eighth. WebP decodes lossless and lossy images (with
 their alpha) to libwebp's pixels bit for bit, and its animations frame for frame as
 WebPAnimDecoder composites them, and is written as an image or an animation, without loss or at a
 quality. JPEG encodes gray, or colour at 4:4:4, 4:2:2, 4:4:0, 4:2:0 or 4:1:1, at any quality, with the

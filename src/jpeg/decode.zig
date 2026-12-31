@@ -24,9 +24,31 @@ const colour = @import("colour.zig");
 const progressive = @import("progressive.zig");
 const smooth = @import("smooth.zig");
 
+/// How large an image is decoded: each side whole, or a part of it, rounded up.
+/// A smaller one is made of the coefficients that show at its size, with less
+/// memory and in less time than the whole.
+pub const Scale = enum {
+    whole,
+    half,
+    quarter,
+    eighth,
+
+    /// The samples along a block of the component of the most.
+    fn side(s: Scale) u4 {
+        return switch (s) {
+            .whole => 8,
+            .half => 4,
+            .quarter => 2,
+            .eighth => 1,
+        };
+    }
+};
+
 pub const Options = struct {
     limits: Limits = .{},
     diagnostic: ?*Diagnostic = null,
+    /// `info` gives the size it comes to; `Limits.pixels` is of the whole.
+    scale: Scale = .whole,
 };
 
 pub const InitError = error{
@@ -64,6 +86,12 @@ pub const Component = struct {
     id: u8,
     h: u4,
     v: u4,
+    /// The samples along a side of its blocks: 8, fewer in a smaller image, and
+    /// then more where fewer pixels than in the whole share one.
+    side: u4 = 8,
+    /// The pixels a sample stands for, across and down.
+    across: u4 = 1,
+    down: u4 = 1,
     /// The quantization table SOF names, and the table latched from it at
     /// the component's first scan (as libjpeg latches it).
     tq: u8,
@@ -83,18 +111,23 @@ pub const Component = struct {
     /// may add to them; none where a block is turned to samples as it is
     /// read.
     coefs: []i16 = &.{},
-    /// Its samples, a row `blocks_w * 8` of them.
+    /// Its samples, a row `blocks_w * side` of them.
     plane: []u8 = &.{},
     /// Progressive: the bit each coefficient is known down to (-1 none).
     coef_bits: [64]i8 = @splat(-1),
 
     fn stride(c: *const Component) usize {
-        return @as(usize, c.blocks_w) * 8;
+        return @as(usize, c.blocks_w) * c.side;
     }
 
     /// The plane from the first sample of the block at `x`, `y` on.
     fn samplesAt(c: *const Component, x: u32, y: u32) []u8 {
-        return c.plane[@as(usize, y) * 8 * c.stride() + @as(usize, x) * 8 ..];
+        return c.plane[@as(usize, y) * c.side * c.stride() + @as(usize, x) * c.side ..];
+    }
+
+    /// The samples of the block at `x`, `y`, from its coefficients.
+    fn transform(c: *const Component, coefs: *const [64]i16, quant: *const [64]u16, x: u32, y: u32) void {
+        idct.of(c.side, coefs, quant, c.samplesAt(x, y), c.stride());
     }
 };
 
@@ -372,18 +405,26 @@ pub const Decoder = struct {
             d.hmax = @max(d.hmax, c.h);
             d.vmax = @max(d.vmax, c.v);
         }
-        d.width = Image.Dimension.init(width) catch aegis.assert.never("1 to 65500 is a dimension");
-        d.height = Image.Dimension.init(height) catch aegis.assert.never("1 to 65500 is a dimension");
+        const side = d.options.scale.side();
+        d.width = Image.Dimension.init(divUp(@as(u32, width) * side, 8)) catch aegis.assert.never("1 to 65500 is a dimension");
+        d.height = Image.Dimension.init(divUp(@as(u32, height) * side, 8)) catch aegis.assert.never("1 to 65500 is a dimension");
         const pixels = aegis.units.Count(Limits.Pixel, u64).fromRaw(width).mul(height) catch aegis.assert.never("65500 by 65500 pixels fit a u64");
         if (pixels.compare(d.options.limits.pixels) == .gt) return d.src.fail(error.TooLarge, .limit, at);
         d.mcus_x = divUp(width, 8 * @as(u32, d.hmax));
         d.mcus_y = divUp(height, 8 * @as(u32, d.vmax));
         for (d.components[0..count]) |*c| {
             if (!colour.supported(c.h, c.v, d.hmax, d.vmax)) return d.src.fail(error.Unsupported, .jpeg_components, at);
-            c.dw = divUp(@as(u32, width) * c.h, d.hmax);
-            c.dh = divUp(@as(u32, height) * c.v, d.vmax);
-            c.width_blocks = divUp(c.dw, 8);
-            c.height_blocks = divUp(c.dh, 8);
+            // Larger blocks, where they save bringing a sample to more pixels.
+            const across = @as(u32, d.hmax) * side;
+            const down = @as(u32, d.vmax) * side;
+            c.side = side;
+            while (c.side < 8 and across % (2 * @as(u32, c.h) * c.side) == 0 and down % (2 * @as(u32, c.v) * c.side) == 0) c.side *= 2;
+            c.across = @intCast(across / (@as(u32, c.h) * c.side));
+            c.down = @intCast(down / (@as(u32, c.v) * c.side));
+            c.dw = divUp(@as(u32, width) * c.h * c.side, 8 * @as(u32, d.hmax));
+            c.dh = divUp(@as(u32, height) * c.v * c.side, 8 * @as(u32, d.vmax));
+            c.width_blocks = divUp(@as(u32, width) * c.h, 8 * @as(u32, d.hmax));
+            c.height_blocks = divUp(@as(u32, height) * c.v, 8 * @as(u32, d.vmax));
             c.blocks_w = d.mcus_x * c.h;
             c.blocks_h = d.mcus_y * c.v;
         }
@@ -496,9 +537,10 @@ pub const Decoder = struct {
                 c.coefs = try d.gpa.alloc(i16, n);
                 @memset(c.coefs, 0);
             }
-            // A sample a coefficient.
-            try d.charge(n);
-            c.plane = try d.gpa.alloc(u8, n);
+            // A sample a coefficient, or fewer in a smaller image.
+            const samples_n = n / 64 * c.side * c.side;
+            try d.charge(samples_n);
+            c.plane = try d.gpa.alloc(u8, samples_n);
         }
         while (d.pending) |s| {
             d.pending = null;
@@ -644,7 +686,7 @@ pub const Decoder = struct {
             error.Truncated => error.Truncated,
             error.ReadFailed => error.ReadFailed,
         };
-        if (whole) idct.islow(b, if (c.quant) |*q| q else aegis.assert.never("a scan latches its components' tables"), c.samplesAt(x, y), c.stride());
+        if (whole) c.transform(b, if (c.quant) |*q| q else aegis.assert.never("a scan latches its components' tables"), x, y);
     }
 
     /// The IDCT of every block the scans left, into its component's plane;
@@ -657,13 +699,12 @@ pub const Decoder = struct {
             for (0..c.blocks_h) |by| for (0..c.blocks_w) |bx| {
                 if (bx == 0 and by % band_rows == 0) try io.checkCancel();
                 const b: *const [64]i16 = c.coefs[(by * c.blocks_w + bx) * 64 ..][0..64];
-                const out = c.samplesAt(@intCast(bx), @intCast(by));
                 // libjpeg smooths the blocks it outputs, those coded alone.
                 if (smoothed and by < c.height_blocks and bx < c.width_blocks) {
                     var estimated = b.*;
                     smooth.estimate(&estimated, &d.around(c, @intCast(bx), @intCast(by)), quant, &c.coef_bits);
-                    idct.islow(&estimated, quant, out, c.stride());
-                } else idct.islow(b, quant, out, c.stride());
+                    c.transform(&estimated, quant, @intCast(bx), @intCast(by));
+                } else c.transform(b, quant, @intCast(bx), @intCast(by));
             };
             d.gpa.free(c.coefs);
             c.coefs = &.{};
@@ -707,8 +748,8 @@ pub const Decoder = struct {
         const w = d.width.widen(usize);
         var rows: [4][]const u8 = undefined;
         for (d.components[0..d.count], rows[0..d.count], 0..) |*c, *r, ci| {
-            const plane: colour.Plane = .{ .samples = c.plane, .stride = c.stride(), .width = c.dw, .height = c.dh, .h = c.h, .v = c.v };
-            r.* = colour.line(plane, d.hmax, d.vmax, y, d.lines[ci * w ..][0..w]);
+            const plane: colour.Plane = .{ .samples = c.plane, .stride = c.stride(), .width = c.dw, .height = c.dh, .across = c.across, .down = c.down, .smooth = d.options.scale != .eighth };
+            r.* = colour.line(plane, y, d.lines[ci * w ..][0..w]);
         }
         return rows;
     }

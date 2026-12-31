@@ -95,6 +95,54 @@ fn find(all: []const [2][]const u8, name: []const u8) ![]const u8 {
     return error.TestUnexpectedResult;
 }
 
+test "half, a quarter and an eighth of every clean file are the samples libjpeg-turbo gives of it" {
+    const all = try records(testing.allocator);
+    defer testing.allocator.free(all);
+    var n: usize = 0;
+    // A file's name, and the start of the SHA-256 of its samples at each scale,
+    // as libjpeg-turbo's plain C makes them: its vector code differs from that in
+    // two of the damaged files.
+    var lines = std.mem.tokenizeScalar(u8, @embedFile("jpeg-scaled.txt"), '\n');
+    while (lines.next()) |line| : (n += 1) {
+        var it = std.mem.tokenizeScalar(u8, line, ' ');
+        const name = it.next().?;
+        const file = try find(all, name);
+        var whole: std.Io.Reader = .fixed(file);
+        var of = try aperture.jpeg.Decoder.init(testing.allocator, &whole, .{});
+        defer of.deinit();
+        for ([_]aperture.jpeg.Scale{ .half, .quarter, .eighth }, [_]u32{ 2, 4, 8 }) |scale, part| {
+            var r: std.Io.Reader = .fixed(file);
+            var d = try aperture.jpeg.Decoder.init(testing.allocator, &r, .{ .scale = scale });
+            defer d.deinit();
+            try testing.expectEqual(try std.math.divCeil(u32, of.info().width.raw(), part), d.info().width.raw());
+            try testing.expectEqual(try std.math.divCeil(u32, of.info().height.raw(), part), d.info().height.raw());
+            const s = try d.samples(testing.io);
+            try testing.expectEqual(d.info().width.widen(usize) * d.info().height.raw() * s.components, s.data.len);
+            var digest: [32]u8 = undefined;
+            std.crypto.hash.sha2.Sha256.hash(s.data, &digest, .{});
+            errdefer std.debug.print("{s} at {t}\n", .{ name, scale });
+            try testing.expectEqualStrings(it.next().?, &std.fmt.bytesToHex(digest[0..8].*, .lower));
+        }
+    }
+    try testing.expectEqual(@as(usize, 802), n);
+}
+
+test "a smaller image takes less memory than the whole" {
+    const all = try records(testing.allocator);
+    defer testing.allocator.free(all);
+    var before: usize = std.math.maxInt(usize);
+    for (std.enums.values(aperture.jpeg.Scale)) |scale| {
+        var counted: testing.FailingAllocator = .init(testing.allocator, .{});
+        var r: std.Io.Reader = .fixed(try find(all, "testorig-420-baseline-q75"));
+        var d = try aperture.jpeg.Decoder.init(counted.allocator(), &r, .{ .scale = scale });
+        defer d.deinit();
+        var image = try d.decode(testing.io, .rgb8);
+        defer image.deinit();
+        try testing.expect(counted.allocated_bytes < before / 2);
+        before = counted.allocated_bytes;
+    }
+}
+
 test "Info names the stored colour model, and decode gives RGB from any of them" {
     const all = try records(testing.allocator);
     defer testing.allocator.free(all);
@@ -312,7 +360,8 @@ fn anyBytes(all: []const [2][]const u8, case: *shakedown.Case) !void {
     }
     var r: std.Io.Reader = .fixed(input);
     const limits: aperture.Limits = .{ .memory = .literal("16MiB") };
-    var d = aperture.jpeg.Decoder.init(testing.allocator, &r, .{ .limits = limits }) catch |err| switch (err) {
+    const scale = shakedown.gen.oneOf(s, aperture.jpeg.Scale, std.enums.values(aperture.jpeg.Scale));
+    var d = aperture.jpeg.Decoder.init(testing.allocator, &r, .{ .limits = limits, .scale = scale }) catch |err| switch (err) {
         error.Invalid, error.Unsupported, error.Truncated, error.TooLarge => return,
         else => return err,
     };

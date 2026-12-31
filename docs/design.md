@@ -12,7 +12,7 @@ In:
   filter, APNG frames read and written, the ICC profile handed on. Writing chooses filters per row, or
   takes the one asked for, at any of warp's levels, and the smallest lossless colour type the pixels allow.
 - **JPEG** decoding: baseline, extended and progressive; gray, YCbCr, RGB, CMYK and YCCK; every
-  subsampling; restart intervals. Encoding: gray, 4:4:4, 4:2:2, 4:4:0, 4:2:0 and 4:1:1 at any
+  subsampling; restart intervals; the whole or a half, a quarter or an eighth of it. Encoding: gray, 4:4:4, 4:2:2, 4:4:0, 4:2:0 and 4:1:1 at any
   quality, with the standard Huffman tables, optimized ones or progressive scans, and restart markers.
 - **GIF** both ways: every frame composited with its disposal and transparency, delays, the loop count; a still
   image or an animation written.
@@ -297,7 +297,7 @@ VP8L's coded image, does so once, for the image that picks its codes.
 ## Proof
 
 PngSuite decodes to Wuffs's pixels bit for bit, or is refused where its name says it should be. Wuffs's test
-GIFs composite frame for frame as Wuffs composites them. JPEG decodes to libjpeg-turbo's samples bit for bit,
+GIFs composite frame for frame as Wuffs composites them. JPEG decodes to libjpeg-turbo's samples bit for bit, at every scale,
 and encodes to libjpeg-turbo's files byte for byte. WebP lossless and lossy decode to libwebp's pixels bit for
 bit, and its animations frame for frame as WebPAnimDecoder composites them. What the GIF encoder and the lossless WebP one write is
 read back by those decoders to the pixels given: any picture and animation the tests make up, and the corpora written
