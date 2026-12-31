@@ -1,7 +1,7 @@
 //! aperture: image codecs. Decoders read from a `std.Io.Reader`, the
 //! header before any pixel, and charge every allocation and every unit of
-//! work to `Limits` before spending it. PNG and JPEG both ways, GIF and
-//! WebP decoding, and the plain formats both ways; each a namespace lazy
+//! work to `Limits` before spending it. PNG, JPEG and GIF both ways, WebP
+//! decoding, and the plain formats both ways; each a namespace lazy
 //! analysis drops when unused.
 
 const std = @import("std");
@@ -29,7 +29,7 @@ pub const Frames = @import("Frames.zig");
 
 /// PNG, both ways.
 pub const png = @import("png.zig");
-/// GIF, decoded.
+/// GIF, both ways.
 pub const gif = @import("gif.zig");
 /// JPEG, both ways.
 pub const jpeg = @import("jpeg.zig");
@@ -57,6 +57,8 @@ pub const resize = resize_.resize;
 const quantize_ = @import("quantize.zig");
 pub const QuantizeOptions = quantize_.Options;
 pub const QuantizeError = quantize_.Error;
+/// How `quantize` takes a pixel's alpha.
+pub const QuantizeAlpha = quantize_.Alpha;
 /// An image's colours reduced to a palette of at most 256 entries, as an
 /// `indexed8` image, dithered on request.
 pub const quantize = quantize_.quantize;

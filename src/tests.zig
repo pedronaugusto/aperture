@@ -6,6 +6,7 @@ test {
     _ = @import("testing/pngsuite_test.zig");
     _ = @import("testing/apng_test.zig");
     _ = @import("testing/gif_test.zig");
+    _ = @import("testing/gif_encode_test.zig");
     _ = @import("testing/jpeg_test.zig");
     _ = @import("testing/jpeg_encode_test.zig");
     _ = @import("testing/webp_test.zig");

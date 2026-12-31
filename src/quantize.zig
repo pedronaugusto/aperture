@@ -19,6 +19,24 @@ pub const Options = struct {
     dither: bool = false,
     /// k-means passes over the histogram after the cut.
     refine: u8 = 4,
+    /// What becomes of alpha.
+    alpha: Alpha = .graded,
+};
+
+/// How `quantize` takes a pixel's alpha.
+pub const Alpha = enum {
+    /// As a fourth channel, beside the colours: PNG's palettes have it.
+    graded,
+    /// A pixel of less than half of alpha is clear and any other opaque, as a
+    /// GIF has them. The clear ones have one entry of the palette for
+    /// themselves, its last, `{ 0, 0, 0, 0 }`, where there are any.
+    opaque_or_clear,
+
+    /// `c` as this takes it: every clear pixel the same.
+    pub fn of(a: Alpha, c: [4]u8) [4]u8 {
+        if (a == .graded) return c;
+        return if (c[3] < 128) .{ 0, 0, 0, 0 } else .{ c[0], c[1], c[2], 255 };
+    }
 };
 
 /// What `quantize` can fail with: its histogram and its image are allocated.
@@ -48,15 +66,72 @@ fn entryOf(c: [4]f32) [4]u8 {
     return out;
 }
 
-/// `src` as an `indexed8` image of at most `options.colours` entries,
-/// allocated from `gpa`.
-pub fn quantize(gpa: Allocator, src: Image.View, options: Options) Error!Image {
-    var counts: std.array_hash_map.Auto(u32, u32) = .empty;
-    defer counts.deinit(gpa);
+/// An image's distinct colours and how many pixels have each.
+const Counts = std.array_hash_map.Auto(u32, u32);
+
+fn key(c: [4]u8) u32 {
+    return std.mem.readInt(u32, &c, .little);
+}
+
+/// The pixels to be mapped: an image's, with their alpha taken as asked.
+const Pixels = struct {
+    src: Image.View,
+    alpha: Alpha,
+    /// The entry of the clear pixels, where they have their own.
+    clear: ?u8 = null,
+
+    fn at(p: *const Pixels, row: []const u8, x: usize) [4]u8 {
+        return p.alpha.of(pixel.narrowed(pixel.get(p.src.format, row, x, p.src.palette)));
+    }
+
+    /// Whether `c` is mapped apart from the colours.
+    fn apart(p: *const Pixels, c: [4]u8) bool {
+        return p.alpha == .opaque_or_clear and c[3] == 0;
+    }
+
+    /// The entry of a pixel that is `apart`.
+    fn clearEntry(p: *const Pixels) u8 {
+        return p.clear orelse aegis.assert.never("the count met every clear pixel");
+    }
+};
+
+/// Whether `src` has at most `most` distinct colours, its alpha taken as
+/// `alpha` says, the clear pixels one of them where they are apart: what
+/// `quantize` with as many entries keeps exactly.
+pub fn holds(gpa: Allocator, src: Image.View, alpha: Alpha, most: usize) Error!bool {
+    const from: Pixels = .{ .src = src, .alpha = alpha };
+    var seen: std.AutoHashMapUnmanaged(u32, void) = .empty;
+    defer seen.deinit(gpa);
+    var last: ?u32 = null;
     for (0..src.height.raw()) |y| {
         const row = src.row(y);
         for (0..src.width.raw()) |x| {
-            const g = try counts.getOrPut(gpa, std.mem.readInt(u32, &pixel.narrowed(pixel.get(src.format, row, x, src.palette)), .little));
+            const k = key(from.at(row, x));
+            if (last == k) continue;
+            last = k;
+            try seen.put(gpa, k, {});
+            if (seen.count() > most) return false;
+        }
+    }
+    return true;
+}
+
+/// `src` as an `indexed8` image of at most `options.colours` entries,
+/// allocated from `gpa`.
+pub fn quantize(gpa: Allocator, src: Image.View, options: Options) Error!Image {
+    var from: Pixels = .{ .src = src, .alpha = options.alpha };
+    var counts: Counts = .empty;
+    defer counts.deinit(gpa);
+    var any_clear = false;
+    for (0..src.height.raw()) |y| {
+        const row = src.row(y);
+        for (0..src.width.raw()) |x| {
+            const c = from.at(row, x);
+            if (from.apart(c)) {
+                any_clear = true;
+                continue;
+            }
+            const g = try counts.getOrPut(gpa, key(c));
             if (!g.found_existing) g.value_ptr.* = 0;
             g.value_ptr.* += 1;
         }
@@ -64,7 +139,8 @@ pub fn quantize(gpa: Allocator, src: Image.View, options: Options) Error!Image {
     const entries = try histogram(gpa, &counts);
     defer gpa.free(entries);
 
-    const want = @min(options.colours.raw(), entries.len);
+    const want = @min(options.colours.widen(usize) - @intFromBool(any_clear), entries.len);
+    if (any_clear) from.clear = @intCast(want);
     const centres = try gpa.alloc([4]f32, want);
     defer gpa.free(centres);
     if (entries.len <= want) {
@@ -75,15 +151,16 @@ pub fn quantize(gpa: Allocator, src: Image.View, options: Options) Error!Image {
         try refine(gpa, entries, centres, options.refine);
     }
 
-    const palette = try gpa.alloc([4]u8, want);
+    const palette = try gpa.alloc([4]u8, want + @intFromBool(any_clear));
     errdefer gpa.free(palette);
+    if (from.clear) |i| palette[i] = .{ 0, 0, 0, 0 };
     if (entries.len <= want) {
-        for (counts.keys(), palette) |k, *p| std.mem.writeInt(u32, p, k, .little);
-    } else for (centres, palette) |c, *p| {
+        for (counts.keys(), palette[0..want]) |k, *p| std.mem.writeInt(u32, p, k, .little);
+    } else for (centres, palette[0..want]) |c, *p| {
         p.* = entryOf(c);
     }
     // The entries as they will be read back, for the mapping.
-    for (palette, centres) |p, *c| c.* = premul(p);
+    for (palette[0..want], centres) |p, *c| c.* = premul(p);
 
     const stride = Image.PixelFormat.indexed8.rowBytes(src.width.raw());
     const size = stride.mul(src.height.raw()) catch return error.OutOfMemory;
@@ -93,19 +170,19 @@ pub fn quantize(gpa: Allocator, src: Image.View, options: Options) Error!Image {
     if (entries.len <= want) {
         // Each pixel its own colour's entry: no search, which would take
         // colours equal premultiplied (all the clear ones) as one.
-        own(src, image.mutable(), &counts);
-    } else if (options.dither) try diffuse(gpa, src, image.mutable(), centres) else try map(gpa, src, image.mutable(), centres);
+        own(&from, image.mutable(), &counts);
+    } else if (options.dither) try diffuse(gpa, &from, image.mutable(), centres) else try map(gpa, &from, image.mutable(), centres);
     return image;
 }
 
-/// Each pixel of `src` as the index of its colour among `counts`'s keys,
-/// the palette's entries in the same order.
-fn own(src: Image.View, dst: Image.Mutable, counts: *const std.array_hash_map.Auto(u32, u32)) void {
-    for (0..src.height.raw()) |y| {
-        const row = src.row(y);
+/// Each pixel as the index of its colour among `counts`'s keys, the palette's
+/// entries in the same order.
+fn own(from: *const Pixels, dst: Image.Mutable, counts: *const Counts) void {
+    for (0..from.src.height.raw()) |y| {
+        const row = from.src.row(y);
         for (dst.row(y), 0..) |*o, x| {
-            const key = std.mem.readInt(u32, &pixel.narrowed(pixel.get(src.format, row, x, src.palette)), .little);
-            o.* = @intCast(counts.getIndex(key) orelse aegis.assert.never("every pixel's colour is counted"));
+            const c = from.at(row, x);
+            o.* = if (from.apart(c)) from.clearEntry() else @intCast(counts.getIndex(key(c)) orelse aegis.assert.never("every pixel's colour is counted"));
         }
     }
 }
@@ -118,7 +195,7 @@ const histogram_limit = 1 << 16;
 /// The histogram's colours as premultiplied entries: each distinct colour,
 /// or, past `histogram_limit`, each bucket of colours sharing their high
 /// bits, at its weighted mean.
-fn histogram(gpa: Allocator, counts: *const std.array_hash_map.Auto(u32, u32)) Error![]Entry {
+fn histogram(gpa: Allocator, counts: *const Counts) Error![]Entry {
     if (counts.count() <= histogram_limit) {
         const entries = try gpa.alloc(Entry, counts.count());
         for (counts.keys(), counts.values(), entries) |k, n, *e| {
@@ -230,18 +307,22 @@ fn nearestScan(centres: []const [4]f32, c: [4]f32) u8 {
     return @intCast(best);
 }
 
-fn map(gpa: Allocator, src: Image.View, dst: Image.Mutable, centres: []const [4]f32) Error!void {
+fn map(gpa: Allocator, from: *const Pixels, dst: Image.Mutable, centres: []const [4]f32) Error!void {
     var near: Nearest = try .init(gpa, centres);
     defer near.deinit(gpa);
     // The last pixel's colour and entry: the search's guess, and its answer
     // again for a run of one colour.
     var last: u8 = 0;
     var last_colour: ?[4]u8 = null;
-    for (0..src.height.raw()) |y| {
-        const row = src.row(y);
+    for (0..from.src.height.raw()) |y| {
+        const row = from.src.row(y);
         const out = dst.row(y);
         for (out, 0..) |*o, x| {
-            const c8 = pixel.narrowed(pixel.get(src.format, row, x, src.palette));
+            const c8 = from.at(row, x);
+            if (from.apart(c8)) {
+                o.* = from.clearEntry();
+                continue;
+            }
             if (last_colour == null or !std.mem.eql(u8, &last_colour.?, &c8)) {
                 last = near.find(premul(c8), last);
                 last_colour = c8;
@@ -253,8 +334,8 @@ fn map(gpa: Allocator, src: Image.View, dst: Image.Mutable, centres: []const [4]
 
 /// Floyd-Steinberg: each pixel's error spread to the neighbours not yet
 /// mapped, 7/16 ahead, 3/16, 5/16 and 1/16 on the next row; rows run in
-/// alternate directions.
-fn diffuse(gpa: Allocator, src: Image.View, dst: Image.Mutable, centres: []const [4]f32) Error!void {
+/// alternate directions. A pixel mapped apart takes no error and passes none.
+fn diffuse(gpa: Allocator, from: *const Pixels, dst: Image.Mutable, centres: []const [4]f32) Error!void {
     // The columns, as the indexed8 rows hold them: a byte a pixel.
     const w = dst.row(0).len;
     const err = try gpa.alloc([4]f32, 2 * (w + 2));
@@ -265,13 +346,18 @@ fn diffuse(gpa: Allocator, src: Image.View, dst: Image.Mutable, centres: []const
     var near: Nearest = try .init(gpa, centres);
     defer near.deinit(gpa);
     var last: u8 = 0;
-    for (0..src.height.raw()) |y| {
-        const row = src.row(y);
+    for (0..from.src.height.raw()) |y| {
+        const row = from.src.row(y);
         const out = dst.row(y);
         const back = y % 2 == 1;
         for (0..w) |i| {
             const x = if (back) w - 1 - i else i;
-            const c = premul(pixel.narrowed(pixel.get(src.format, row, x, src.palette)));
+            const c8 = from.at(row, x);
+            if (from.apart(c8)) {
+                out[x] = from.clearEntry();
+                continue;
+            }
+            const c = premul(c8);
             var want: [4]f32 = undefined;
             for (0..4) |k| want[k] = std.math.clamp(c[k] + this[x + 1][k], 0, 255);
             const idx = near.find(want, last);
@@ -396,6 +482,32 @@ test "an image of few colours keeps them exactly" {
     defer q.deinit();
     try testing.expectEqual(@as(usize, 3), q.palette.?.len);
     for (0..6) |i| try testing.expectEqualSlices(u8, &colours[i % 3], &q.palette.?[q.pixels[i]]);
+}
+
+test "clear pixels have an entry of their own, and the others are opaque" {
+    const testing = std.testing;
+    const w = 32;
+    var px: [w * w * 4]u8 = undefined;
+    for (0..w * w) |i| px[i * 4 ..][0..4].* = .{ @truncate(i), @truncate(i / 4), @truncate(i / 16), @truncate(i) };
+    const src: Image.View = .{ .width = .literal(w), .height = .literal(w), .format = .rgba8, .stride = .fromRaw(w * 4), .pixels = &px };
+    for ([_]u16{ 2, 3, 256 }) |colours| for ([_]bool{ false, true }) |dither| {
+        var q = try quantize(testing.allocator, src, .{ .colours = try .init(colours), .dither = dither, .alpha = .opaque_or_clear });
+        defer q.deinit();
+        const palette = q.palette.?;
+        try testing.expect(palette.len <= colours);
+        try testing.expectEqual([4]u8{ 0, 0, 0, 0 }, palette[palette.len - 1]);
+        for (palette[0 .. palette.len - 1]) |e| try testing.expectEqual(@as(u8, 255), e[3]);
+        for (q.pixels, 0..) |index, i| try testing.expectEqual(i % 256 < 128, index == palette.len - 1);
+    };
+    // Nothing but clear pixels is one entry; none of them, no entry of theirs.
+    @memset(&px, 7);
+    var none = try quantize(testing.allocator, src, .{ .alpha = .opaque_or_clear });
+    defer none.deinit();
+    try testing.expectEqualSlices([4]u8, &.{.{ 0, 0, 0, 0 }}, none.palette.?);
+    @memset(&px, 200);
+    var one = try quantize(testing.allocator, src, .{ .alpha = .opaque_or_clear });
+    defer one.deinit();
+    try testing.expectEqualSlices([4]u8, &.{.{ 200, 200, 200, 255 }}, one.palette.?);
 }
 
 test "a gradient of many colours quantizes close, dithered or not" {
