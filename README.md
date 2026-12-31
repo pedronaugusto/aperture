@@ -1,7 +1,7 @@
 # aperture
 
-aperture: image codecs for Zig: PNG, JPEG, GIF, BMP, ICO, TGA, QOI and PNM both ways, WebP decoding and
-lossless encoding, APNG decoding, Radiance HDR and OpenEXR decoding, pixel conversion, scaling and palette quantization.
+aperture: image codecs for Zig: PNG, JPEG, GIF, BMP, ICO, TGA, QOI, PNM, Radiance HDR and OpenEXR both
+ways, WebP decoding and lossless encoding, APNG decoding, pixel conversion, scaling and palette quantization.
 Every decoder reads from a std.Io.Reader, the header before any pixel, and holds every allocation
 and every unit of work to limits charged before they are spent, so an untrusted image can't buy unbounded
 memory or time. Built on warp (zlib and LZW) and aegis.
@@ -26,7 +26,8 @@ decodes any of them, PNG or bitmap with its mask, and is written of as many as a
 
 Radiance HDR and OpenEXR are read as what they hold, light in 16 or 32-bit floats, or as a screen shows
 it: OpenEXR by scan lines or tiles, in every one of its compressions, any of its parts and layers, to
-the bits OpenEXR's own library gives, but for the rounding of DWAA's and DWAB's cosines.
+the bits OpenEXR's own library gives, but for the rounding of DWAA's and DWAB's cosines. Both are
+written too, OpenEXR as scan lines of 16 or 32-bit floats, uncompressed or by ZIP.
 
 ## Install
 
@@ -187,8 +188,9 @@ decoder and encoder follow the arithmetic of the IJG's libjpeg, as libjpeg-turbo
 that their samples and files are libjpeg-turbo's; [LICENSES/IJG.md](LICENSES/IJG.md) names what follows it and holds
 the IJG's terms.
 
-OpenEXR's PIZ, B44, DWAA and DWAB are described nowhere but in the source of
-[OpenEXR](https://openexr.com), which aperture's own code for them was written from.
+OpenEXR's PIZ, B44, DWAA and DWAB are described only in the source of
+[OpenEXR](https://openexr.com), which aperture's code for them follows;
+[LICENSES/OpenEXR.md](LICENSES/OpenEXR.md) names it and holds OpenEXR's terms.
 
 ## Stability
 
@@ -198,4 +200,5 @@ write instead; a patch release never breaks.
 
 ## Licence
 
-MIT, and the IJG's terms for what [LICENSES/IJG.md](LICENSES/IJG.md) names.
+MIT, the IJG's terms for what [LICENSES/IJG.md](LICENSES/IJG.md) names, and the 3-clause BSD licence for
+what [LICENSES/OpenEXR.md](LICENSES/OpenEXR.md) names (MIT AND IJG AND BSD-3-Clause).

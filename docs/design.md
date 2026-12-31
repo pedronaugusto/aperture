@@ -1,7 +1,7 @@
 # Design
 
-aperture is image codecs for Zig: PNG, JPEG, GIF, BMP, TGA, QOI, PNM and ICO both ways, WebP decoding and lossless
-encoding, APNG decoding, Radiance HDR and OpenEXR decoding, pixel conversion, scaling and palette quantization. This describes the
+aperture is image codecs for Zig: PNG, JPEG, GIF, BMP, TGA, QOI, PNM, ICO, Radiance HDR and OpenEXR both ways, WebP
+decoding and lossless encoding, APNG decoding, pixel conversion, scaling and palette quantization. This describes the
 implementation in this repository; change it with the code.
 
 ## Scope
@@ -19,7 +19,7 @@ In:
 - **WebP** decoding: lossy (VP8) with its alpha (`ALPH`), lossless (VP8L), animations composited. Encoding: a still
   image, lossless.
 - **BMP, TGA, QOI, PNM and ICO** both ways: what each holds is under "The plain formats".
-- **Radiance HDR and OpenEXR** decoding, to light in floats or as a screen shows it: under "Float pictures".
+- **Radiance HDR and OpenEXR** both ways, read to light in floats or as a screen shows it: under "Float pictures".
 - **What a file says beside its pixels:** its ICC profile, its colour space, its density, its EXIF block, its XMP
   packet and a PNG's texts, handed on; the profile, EXIF and XMP written into a PNG, a JPEG or a WebP, the density
   into the first two and a BMP, texts into a PNG.
@@ -40,8 +40,7 @@ Out, by decision:
   colour space that only its own tools write.
 - Tone curves, which are a look and so the renderer's, and scaling a float picture, which a GPU that takes one does.
 
-Not there yet: AVIF, HEIC, JPEG XL and TIFF, and writing WebP with loss or animated, Radiance
-HDR and OpenEXR.
+Not there yet: AVIF, HEIC, JPEG XL and TIFF, and writing WebP with loss or animated.
 
 ## Architecture
 
@@ -177,6 +176,14 @@ DWAA and DWAB keep cosines, which OpenEXR's own library transforms by other inst
 that its last bit differs from one to another. aperture transforms by the same operations everywhere: its samples are one
 answer on every target, and all but some in a thousand are that library's; the rest are one step of the coding away.
 
+**Written.** An HDR's pixel is the nearest three mantissas of 8 bits to one exponent, so a picture read from an HDR is the
+same file again; its alpha is left out, as the format has none, and what is below zero or no number is 0. Rows of 8 to
+32767 pixels are in runs, others as they are, which is how every reader tells them. An OpenEXR is one part of scan lines
+from the top down, its samples half or 32-bit floats as the picture's are or as asked, uncompressed or by ZIP, alpha
+where a pixel is not opaque. The table of where its blocks lie stands before them, so what ZIP packs is held in memory
+until the last is packed. The codings that lose are not written, nor are tiles: those are for programs that read a part
+of a picture too large to hold.
+
 `Limits.pixels` holds the window asked for and the data window each, and `Limits.work` every channel's samples, four to
 a pixel, as a picture may bring hundreds of channels that nobody asked for. The channels of all the parts together are
 4096 at the most. A block's unpacked size is known from the header, and packed bytes that are more than it, or come to
@@ -272,7 +279,8 @@ bit, and its animations frame for frame as WebPAnimDecoder composites them. What
 read back by those decoders to the pixels given: any picture and animation the tests make up, and the corpora written
 again. Radiance HDR decodes to the floats OpenCV reads, and OpenEXR to those of its own library, bit for bit but for DWAA and
 DWAB: of files that library and ffmpeg wrote, by lines and tiles, in every compression, half and float. Windows, several
-parts, levels and colour at fewer pixels are held to files made up in the tests. The plain formats are held to files
+parts, levels and colour at fewer pixels are held to files made up in the tests. What is written is read back by those
+decoders to the same floats, or for an HDR the nearest it has. The plain formats are held to files
 worked out by hand from their specifications, and to round trips. The decoders' properties run under Zig's
 fuzzer nightly.
 

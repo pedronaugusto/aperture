@@ -2,8 +2,8 @@
 //! header before any pixel, and charge every allocation and every unit of
 //! work to `Limits` before spending it. PNG, JPEG and GIF both ways, WebP
 //! decoded and written without loss, the plain formats both ways, and
-//! Radiance HDR and OpenEXR decoded, to light in floats; each a namespace lazy
-//! analysis drops when unused.
+//! Radiance HDR and OpenEXR both ways, as light in floats; each a namespace
+//! lazy analysis drops when unused.
 
 const std = @import("std");
 const Io = std.Io;
@@ -49,9 +49,9 @@ pub const ico = @import("ico.zig");
 pub const qoi = @import("qoi.zig");
 /// PBM, PGM, PPM and PAM, both ways.
 pub const pnm = @import("pnm.zig");
-/// Radiance HDR, read: a picture of light.
+/// Radiance HDR, both ways: a picture of light.
 pub const hdr = @import("hdr.zig");
-/// OpenEXR, read: a picture of light.
+/// OpenEXR, both ways: a picture of light.
 pub const exr = @import("exr.zig");
 /// TGA, both ways.
 pub const tga = @import("tga.zig");

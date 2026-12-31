@@ -1,5 +1,5 @@
-//! Radiance HDR (RGBE), read: Radiance's own picture format, in all three
-//! codings of its rows. A header of text lines, a line with the size, then rows
+//! Radiance HDR (RGBE), both ways: Radiance's own picture format, read in all
+//! three codings of its rows and written in the last. A header of text lines, a line with the size, then rows
 //! of pixels of 4 bytes: three mantissas and the exponent they share.
 //!
 //! A sample is its mantissa times 2 to the exponent less 136, as stb_image and
@@ -240,7 +240,7 @@ const Header = struct {
                 if (!std.mem.eql(u8, name, "32-bit_rle_rgbe")) return src.fail(error.Invalid, .hdr_format, at);
             } else if (after(l, "EXPOSURE=")) |value| {
                 // One after another, each on the light the last left.
-                const product = h.exposure * (std.fmt.parseFloat(f32, value) catch continue);
+                const product = h.exposure * (std.fmt.parseFloat(f32, value) catch 1);
                 if (std.math.isNormal(product) and product > 0) h.exposure = product;
             } else if (after(l, "PRIMARIES=")) |values| h.primaries = primariesOf(values);
         }
@@ -309,3 +309,92 @@ const Size = struct {
         return null;
     }
 };
+
+pub const EncodeOptions = struct {
+    /// As `Decoder.exposure`: what the light of the scene was multiplied by to
+    /// be the samples. 1 is not written.
+    exposure: f32 = 1,
+    /// Of the light: null, none in the file, which says Radiance's own.
+    primaries: ?Info.Colour.Primaries = null,
+};
+
+pub const EncodeError = error{ WriteFailed, OutOfMemory };
+
+/// Writes `view` as a Radiance HDR: each pixel to the nearest three mantissas
+/// of 8 bits with one exponent, its alpha left out, as the format has none.
+/// What is below zero or no number is 0, what is past the format its greatest.
+pub fn encode(gpa: Allocator, writer: *Io.Writer, view: FloatImage.View, options: EncodeOptions) EncodeError!void {
+    const width = view.width.widen(u32);
+    try writer.writeAll("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n");
+    if (options.exposure != 1) try writer.print("EXPOSURE={d}\n", .{options.exposure});
+    if (options.primaries) |p| {
+        try writer.writeAll("PRIMARIES=");
+        for ([_][2]u32{ p.red, p.green, p.blue, p.white }, 0..) |point, i| for (point, 0..) |c, j| {
+            if (i + j > 0) try writer.writeByte(' ');
+            try writer.print("{d}.{d:0>5}", .{ c / 100_000, c % 100_000 });
+        };
+        try writer.writeByte('\n');
+    }
+    try writer.print("\n-Y {d} +X {d}\n", .{ view.height.raw(), width });
+
+    // A row's pixels, then its reds, greens, blues and exponents.
+    const coded = try gpa.alloc(u8, @as(usize, width) * 8);
+    defer gpa.free(coded);
+    const pixels, const parts = .{ coded[0 .. width * 4], coded[width * 4 ..] };
+    for (0..view.height.raw()) |y| {
+        const row = view.row(y);
+        for (0..width) |x| {
+            const p = shared(FloatImage.load(view.format, row, x));
+            pixels[4 * x ..][0..4].* = p;
+            for (p, 0..) |b, c| parts[c * width + x] = b;
+        }
+        if (width < min_new_width or width > max_new_width) {
+            try writer.writeAll(pixels);
+            continue;
+        }
+        try writer.writeAll(&.{ 2, 2, @intCast(width >> 8), @intCast(width & 0xff) });
+        for (0..4) |c| try writeRuns(writer, parts[c * width ..][0..width]);
+    }
+}
+
+/// A pixel's mantissas and the exponent they share.
+fn shared(p: [4]f32) [4]u8 {
+    const greatest = 255 * scales[255];
+    var c: [3]f32 = undefined;
+    // A comparison no number passes leaves 0.
+    for (&c, p[0..3]) |*to, v| to.* = if (v > 0) @min(v, greatest) else 0;
+    const most = @max(c[0], c[1], c[2]);
+    var exponent = std.math.frexp(most).exponent;
+    // Where the largest rounds up past 8 bits, the next exponent has it.
+    if (@round(std.math.ldexp(most, 8 - exponent)) > 255) exponent += 1;
+    // Too little for the least exponent is black, as 0 is.
+    if (most == 0 or exponent < -127) return @splat(0);
+    var out: [4]u8 = undefined;
+    for (out[0..3], c) |*b, v| b.* = @intFromFloat(@round(std.math.ldexp(v, 8 - exponent)));
+    out[3] = @intCast(exponent + 128);
+    return out;
+}
+
+/// Runs of four bytes or more as 128 more than their length and the byte, what
+/// lies between them as its length and itself.
+fn writeRuns(writer: *Io.Writer, bytes: []const u8) Io.Writer.Error!void {
+    const least = 4;
+    var at: usize = 0;
+    while (at < bytes.len) {
+        var next = at;
+        var run: usize = 0;
+        while (next < bytes.len) : (next += run) {
+            run = std.mem.findNone(u8, bytes[next..@min(next + 127, bytes.len)], bytes[next .. next + 1]) orelse @min(127, bytes.len - next);
+            if (run >= least) break;
+        } else run = 0;
+        while (at < next) {
+            const n = @min(next - at, 128);
+            try writer.writeByte(@intCast(n));
+            try writer.writeAll(bytes[at..][0..n]);
+            at += n;
+        }
+        if (run == 0) continue;
+        try writer.writeAll(&.{ @intCast(128 + run), bytes[at] });
+        at += run;
+    }
+}

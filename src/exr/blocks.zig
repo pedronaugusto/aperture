@@ -126,6 +126,18 @@ fn unfiltered(bytes: []u8, out: []u8) void {
     if (even.len > odd.len) out[out.len - 1] = even[half - 1];
 }
 
+/// `bytes` as `unfiltered` takes them, into `out`.
+pub fn filtered(bytes: []const u8, out: []u8) void {
+    const half = (bytes.len + 1) / 2;
+    for (bytes, 0..) |b, i| out[if (i % 2 == 0) i / 2 else half + i / 2] = b;
+    var before: u8 = 128;
+    for (out[0..bytes.len]) |*b| {
+        const own = b.*;
+        b.* = own -% before +% 128;
+        before = own;
+    }
+}
+
 /// The bytes PXR24 keeps of a sample: a 32-bit float loses its lowest.
 fn pxrBytes(s: header.Sample) usize {
     return switch (s) {
@@ -154,7 +166,7 @@ pub fn pxr24(in: []const u8, scratch: []u8, out: []u8, block: *const Block) Erro
         var sum: u32 = 0;
         for (0..n) |i| {
             var step: u32 = 0;
-            for (0..kept) |plane| step = step << 8 | from[plane * n + i];
+            for (0..kept) |plane| step = (step << 8) | from[plane * n + i];
             if (sample == .float) step <<= 8;
             sum +%= step;
             if (sample == .half) std.mem.writeInt(u16, out[run.at + 2 * i ..][0..2], @truncate(sum), .little) else std.mem.writeInt(u32, out[run.at + 4 * i ..][0..4], sum, .little);
@@ -266,6 +278,9 @@ test "runs of bytes, and bytes as they are, by halves and by differences" {
     var odd: [5]u8 = .{ 1, 128, 128, 129, 128 };
     unfiltered(&odd, out[0..5]);
     try testing.expectEqualSlices(u8, &.{ 1, 2, 1, 2, 1 }, out[0..5]);
+    var again: [5]u8 = undefined;
+    filtered(&.{ 1, 2, 1, 2, 1 }, &again);
+    try testing.expectEqualSlices(u8, &.{ 1, 128, 128, 129, 128 }, &again);
 }
 
 test "B44's four by four values from their 14 bytes" {
