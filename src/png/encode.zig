@@ -21,17 +21,38 @@ const icc = @import("../icc.zig");
 const decode = @import("decode.zig");
 
 pub const Mode = enum {
-    /// Sub on every row, warp level 2 with the `filtered` strategy: warp's
-    /// level 1 parses PNG's filtered rows slower than its level 2 does.
+    /// Level 2 and Sub on every row: warp's level 1 parses PNG's filtered rows
+    /// slower than its level 2 does.
     fast,
-    /// Each row's filter chosen, warp level 6 with the `filtered` strategy.
+    /// Level 6 and each row's filter chosen.
     default,
-    /// Each row's filter chosen, warp level 9 with the `filtered` strategy.
+    /// Level 9 and each row's filter chosen.
     small,
 };
 
+/// How hard the rows are compressed: 0 stores them, 1 to 9 are zlib's scale, 10
+/// to 12 search for the smallest, many times slower.
+pub const Level = aegis.int.Ranged(u8, 0, 12);
+
+/// What each row's bytes are written as: themselves, the difference from what
+/// one of PNG's filters makes of the bytes left of them and above, or on each row
+/// the filter whose differences are the least.
+pub const Filter = enum {
+    none,
+    sub,
+    up,
+    average,
+    paeth,
+    least,
+};
+
 pub const Options = struct {
+    /// Gives `level` and `filter` where they are null, but that indices and gray
+    /// of fewer than 8 bits are then not filtered: the difference of two is
+    /// nothing a row repeats.
     mode: Mode = .default,
+    level: ?Level = null,
+    filter: ?Filter = null,
     /// Write the smallest lossless colour type: no alpha for an opaque
     /// image, gray where every pixel is, 8 bits where every 16-bit sample
     /// is an 8-bit one widened.
@@ -304,14 +325,14 @@ pub fn encode(gpa: Allocator, writer: *Io.Writer, image: Image.View, options: Op
     var current = raw[rb..][0..rb];
     @memset(prior, 0);
     const bpp = header.bpp();
+    const plan: Plan = .of(options, t.colour, t.depth);
     for (0..h) |y| {
         packRow(image, y, &t, current);
-        filterRow(options.mode, current, prior, bpp, trial, filtered[y * (1 + rb) ..][0 .. 1 + rb]);
+        filterRow(plan.filter, current, prior, bpp, trial, filtered[y * (1 + rb) ..][0 .. 1 + rb]);
         std.mem.swap([]u8, &prior, &current);
     }
 
-    const level = levelOf(options.mode);
-    var z = try warp.Compressor.init(gpa, .{ .level = level, .strategy = .filtered, .max_input = .fromRaw(filtered.len) });
+    var z = try warp.Compressor.init(gpa, .{ .level = plan.level.widen(u4), .strategy = plan.strategy(), .max_input = .fromRaw(filtered.len) });
     defer z.deinit();
     const stream = try gpa.alloc(u8, warp.Compressor.bound(filtered.len, .{}));
     defer gpa.free(stream);
@@ -354,12 +375,18 @@ pub fn encode(gpa: Allocator, writer: *Io.Writer, image: Image.View, options: Op
     try writeChunk(writer, "IEND", "");
 }
 
-/// `current` filtered against `prior` into `out` (its filter byte first):
-/// Sub in fast mode, else the filter whose output's bytes, read as signed,
-/// sum to the least in magnitude (libpng's heuristic).
-fn filterRow(mode: Mode, current: []const u8, prior: []const u8, bpp: usize, trial: []u8, out: []u8) void {
-    var best: filter.Type = .sub;
-    if (mode != .fast) {
+/// `current` filtered against `prior` into `out` (its filter byte first). The
+/// least is the filter whose output's bytes, read as signed, sum to the least in
+/// magnitude (libpng's heuristic).
+fn filterRow(given: Filter, current: []const u8, prior: []const u8, bpp: usize, trial: []u8, out: []u8) void {
+    var best: filter.Type = switch (given) {
+        .none, .least => .none,
+        .sub => .sub,
+        .up => .up,
+        .average => .average,
+        .paeth => .paeth,
+    };
+    if (given == .least) {
         var best_cost: u64 = std.math.maxInt(u64);
         for (std.enums.values(filter.Type)) |f| {
             filter.apply(f, current, prior, bpp, trial);
@@ -392,7 +419,7 @@ pub const Encoder = struct {
     gpa: Allocator,
     writer: *Io.Writer,
     shape: Shape,
-    mode: Mode,
+    filter: Filter,
     target: Target,
     header: decode.Header,
     deflate: warp.Deflate,
@@ -428,16 +455,17 @@ pub const Encoder = struct {
         const rows = try gpa.alloc(u8, 3 * rb + (1 + rb) + idat_len);
         errdefer gpa.free(rows);
         @memset(rows, 0);
-        var deflate = warp.Deflate.init(gpa, .{ .level = levelOf(options.mode), .strategy = .filtered }) catch |err| return switch (err) {
+        const plan: Plan = .of(options, t.colour, t.depth);
+        var deflate = warp.Deflate.init(gpa, .{ .level = plan.level.widen(u4), .strategy = plan.strategy() }) catch |err| return switch (err) {
             error.OutOfMemory => error.OutOfMemory,
-            error.InvalidOptions => aegis.assert.never("a level of 2, 6 or 9 and the default window are valid"),
+            error.InvalidOptions => aegis.assert.never("any level and the default window are valid"),
         };
         errdefer deflate.deinit();
         var e: Encoder = .{
             .gpa = gpa,
             .writer = writer,
             .shape = shape,
-            .mode = options.mode,
+            .filter = plan.filter,
             .target = t,
             .header = header,
             .deflate = deflate,
@@ -507,7 +535,7 @@ pub const Encoder = struct {
             const at = stride.mul(i) catch aegis.assert.never("row i starts within rows, which holds it");
             const one: Image.View = .{ .width = e.shape.width, .height = .literal(1), .format = e.shape.format, .stride = row_bytes, .pixels = rows[at.raw()..][0..row_bytes.raw()], .palette = e.shape.palette };
             packRow(one, 0, &e.target, e.current);
-            filterRow(e.mode, e.current, e.prior, e.header.bpp(), e.trial, e.filtered);
+            filterRow(e.filter, e.current, e.prior, e.header.bpp(), e.trial, e.filtered);
             std.mem.swap([]u8, &e.prior, &e.current);
             var in = e.filtered;
             while (in.len > 0) {
@@ -548,13 +576,26 @@ pub const Encoder = struct {
     }
 };
 
-fn levelOf(mode: Mode) u4 {
-    return switch (mode) {
-        .fast => 2,
-        .default => 6,
-        .small => 9,
-    };
-}
+/// How rows are filtered and compressed.
+const Plan = struct {
+    level: Level,
+    filter: Filter,
+
+    fn of(options: Options, colour: decode.Colour, depth: u5) Plan {
+        const level: Level, const by: Filter = switch (options.mode) {
+            .fast => .{ .literal(2), .sub },
+            .default => .{ .literal(6), .least },
+            .small => .{ .literal(9), .least },
+        };
+        const whole = colour != .palette and depth >= 8;
+        return .{ .level = options.level orelse level, .filter = options.filter orelse if (whole) by else .none };
+    }
+
+    /// Short matches are not worth taking among differences, small and noisy.
+    fn strategy(p: Plan) warp.Deflate.Strategy {
+        return if (p.filter == .none) .default else .filtered;
+    }
+};
 
 /// Row `y` of `image` as `t`'s samples: 16-bit ones big-endian, those
 /// under 8 bits packed most significant first.

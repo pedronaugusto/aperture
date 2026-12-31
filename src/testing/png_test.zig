@@ -85,6 +85,61 @@ test "every pixel format round-trips through PNG, reduced or not, in every mode"
     };
 }
 
+test "a PNG is written at the level and with the filter asked for" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    var prng: std.Random.DefaultPrng = .init(0x1e4e1);
+    // Gray of 4 bits, a palette, and colour of 8 and 16 bits.
+    for ([_]aperture.PixelFormat{ .gray8, .indexed8, .rgb8, .rgba16 }, 0..) |format, kind| {
+        const image = try randomImage(gpa, prng.random(), format, 70, 40, 1);
+        if (kind == 0) for (image.pixels, 0..) |*p, i| {
+            p.* = @intCast(17 * ((i / 7) % 16));
+        };
+        for (std.enums.values(aperture.png.Filter)) |filter| for ([_]aperture.png.Level{ .literal(0), .literal(1), .literal(9), .literal(12) }) |level| {
+            const options: aperture.png.EncodeOptions = .{ .level = level, .filter = filter };
+            var rows: std.Io.Writer.Allocating = .init(gpa);
+            var e: aperture.png.Encoder = try .init(gpa, &rows.writer, .{ .width = image.width, .height = image.height, .format = format, .palette = image.palette }, options);
+            defer e.deinit();
+            try e.writeRows(image.pixels, image.stride);
+            _ = try e.finish();
+            for ([_][]const u8{ try encoded(gpa, image.view(), options), rows.written() }) |file| {
+                const back = try decoded(gpa, file, format, .{});
+                try testing.expectEqualSlices(u8, image.pixels, back.pixels);
+                for (try filtersOf(gpa, file)) |f| switch (filter) {
+                    .least => try testing.expect(f < 5),
+                    else => try testing.expectEqual(@backingInt(filter), f),
+                };
+            }
+        };
+        const plain = try filtersOf(gpa, try encoded(gpa, image.view(), .{}));
+        if (kind < 2) try testing.expect(std.mem.allEqual(u8, plain, 0));
+    }
+}
+
+/// The filter byte of each row of a PNG that is not interlaced.
+fn filtersOf(gpa: std.mem.Allocator, file: []const u8) ![]u8 {
+    var packed_: std.ArrayList(u8) = .empty;
+    var at: usize = 8;
+    while (at < file.len) {
+        const len = std.mem.readInt(u32, file[at..][0..4], .big);
+        if (std.mem.eql(u8, file[at + 4 ..][0..4], "IDAT")) try packed_.appendSlice(gpa, file[at + 8 ..][0..len]);
+        at += 12 + len;
+    }
+    var r: std.Io.Reader = .fixed(file);
+    var d: aperture.png.Decoder = try .init(gpa, &r, .{});
+    defer d.deinit();
+    const row = 1 + d.header.rowBytes(d.header.width.raw());
+    const raw = try gpa.alloc(u8, row * d.header.height.raw());
+    var in: std.Io.Reader = .fixed(packed_.items);
+    var window: [std.compress.flate.max_window_len]u8 = undefined;
+    var z: std.compress.flate.Decompress = .init(&in, .zlib, &window);
+    try z.reader.readSliceAll(raw);
+    const out = try gpa.alloc(u8, d.header.height.raw());
+    for (out, 0..) |*f, y| f.* = raw[y * row];
+    return out;
+}
+
 test "a reduced image is smaller and decodes to the same pixels in the source's format" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();

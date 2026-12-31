@@ -22,6 +22,8 @@ pub const Animation = decode_.Animation;
 
 pub const EncodeOptions = encode_.Options;
 pub const EncodeMode = encode_.Mode;
+pub const Level = encode_.Level;
+pub const Filter = encode_.Filter;
 pub const EncodeError = encode_.Error;
 /// What an `Encoder` can fail with once it is made.
 pub const EncodeRowsError = encode_.RowsError;

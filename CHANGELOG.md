@@ -8,10 +8,16 @@ All notable changes to aperture are documented here. The format follows
 ### Breaking
 
 - `jpeg.Subsampling` has three members more: a `switch` over it that names every member names these too.
+- `png.Encoder.mode` is gone: a `png.Encoder` keeps the `filter` its options come to.
 
 ### Added
 
 - JPEG written at 4:2:2, 4:4:0 and 4:1:1 too (`jpeg.Subsampling`), and with restart markers (`restart`).
+- `png.EncodeOptions` takes a `level`, 0 to 12, and a `filter`, one for every row or the least of each.
+
+### Changed
+
+- A PNG of indices, or of gray in fewer than 8 bits, is written without filters, which makes it smaller.
 
 ## [0.4.0] - 2026-12-31
 

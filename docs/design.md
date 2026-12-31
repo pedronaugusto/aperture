@@ -9,8 +9,8 @@ implementation in this repository; change it with the code.
 In:
 
 - **PNG** both ways: every colour type and bit depth, Adam7, palette and `tRNS`, 16-bit samples, every
-  filter, APNG frames read, the ICC profile handed on. Writing chooses filters per row and the smallest
-  lossless colour type the pixels allow.
+  filter, APNG frames read, the ICC profile handed on. Writing chooses filters per row, or
+  takes the one asked for, at any of warp's levels, and the smallest lossless colour type the pixels allow.
 - **JPEG** decoding: baseline, extended and progressive; gray, YCbCr, RGB, CMYK and YCCK; every
   subsampling; restart intervals. Encoding: gray, 4:4:4, 4:2:2, 4:4:0, 4:2:0 and 4:1:1 at any
   quality, with the standard Huffman tables, optimized ones or progressive scans, and restart markers.
