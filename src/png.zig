@@ -5,6 +5,7 @@
 
 const decode_ = @import("png/decode.zig");
 const encode_ = @import("png/encode.zig");
+const animate_ = @import("png/animate.zig");
 
 /// Reads a PNG: its header and the chunks before the pixels at `init`,
 /// then the pixels.
@@ -34,10 +35,19 @@ pub const Encoder = encode_.Encoder;
 /// The image an `Encoder` writes.
 pub const Shape = encode_.Shape;
 
+/// Write an animation, a whole picture for each frame.
+pub const AnimationEncoder = animate_.Encoder;
+pub const EncodeInitError = encode_.DescribeError;
+pub const EncodeFrameError = animate_.FrameError;
+pub const EncodeFinishError = animate_.FinishError;
+/// Times an animation plays, 0 for ever.
+pub const Loops = encode_.Loops;
+
 test {
     _ = @import("png/filter.zig");
     _ = @import("png/chunks.zig");
     _ = @import("png/text.zig");
     _ = decode_;
     _ = encode_;
+    _ = animate_;
 }

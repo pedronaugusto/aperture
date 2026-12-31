@@ -72,12 +72,21 @@ pub const Options = struct {
     xmp: ?[]const u8 = null,
     /// Texts, as `Info.text` gives a file's (tEXt, zTXt and iTXt).
     text: []const Info.Text = &.{},
+    /// Times an `Animation` plays, 0 for ever, as `Info.loops` gives them.
+    loops: Loops = .literal(0),
 };
+
+/// Times an animation plays, 0 for ever.
+pub const Loops = aegis.int.Ranged(u32, 0, std.math.maxInt(u31));
 
 /// What writing a row can fail with.
 pub const RowsError = error{ OutOfMemory, WriteFailed };
 
-pub const Error = RowsError || error{
+pub const Error = RowsError || DescribeError;
+
+/// What the options can be refused for.
+pub const DescribeError = error{
+    OutOfMemory,
     /// `icc` is no whole ICC profile, or not one of the pixels' colour space:
     /// RGB, or gray for a gray format.
     UnsupportedProfile,
@@ -104,6 +113,13 @@ pub const Target = struct {
     depth: u5,
     palette: []const [4]u8 = &.{},
     index: std.AutoHashMapUnmanaged(u32, u8) = .empty,
+
+    /// The format's own, without a look at the pixels.
+    pub fn of(shape: Shape) Target {
+        const f = shape.format;
+        if (f == .indexed8) return .{ .colour = .palette, .depth = 8, .palette = shape.palette orelse aegis.assert.never("an indexed image carries its palette") };
+        return .{ .colour = colourOf(f.hasColour(), f.hasAlpha()), .depth = if (f.wide()) 16 else 8 };
+    }
 
     fn deinit(t: *Target, gpa: Allocator) void {
         t.index.deinit(gpa);
@@ -197,12 +213,14 @@ fn colourOf(colour: bool, alpha: bool) decode.Colour {
 /// The chunks beside the pixels, whole, made before a byte is written, so that
 /// what they refuse leaves no part of a file. They stand after IHDR and before
 /// PLTE, where PNG lets each of them.
-const Described = struct {
+///
+/// Private: `animate.zig` holds them until it writes.
+pub const Described = struct {
     bytes: Io.Writer.Allocating,
 
     const profile_name = "ICC profile\x00\x00";
 
-    fn init(gpa: Allocator, format: pixel.PixelFormat, options: Options) Error!Described {
+    pub fn init(gpa: Allocator, format: pixel.PixelFormat, options: Options) DescribeError!Described {
         var d: Described = .{ .bytes = .init(gpa) };
         errdefer d.bytes.deinit();
         d.make(gpa, format, options) catch |err| return switch (err) {
@@ -292,12 +310,12 @@ const Described = struct {
         return try gpa.realloc(out, head.len + n);
     }
 
-    fn deinit(d: *Described) void {
+    pub fn deinit(d: *Described) void {
         d.bytes.deinit();
     }
 
     /// The bytes written.
-    fn write(d: *Described, writer: *Io.Writer) error{WriteFailed}!u64 {
+    pub fn write(d: *Described, writer: *Io.Writer) error{WriteFailed}!u64 {
         try writer.writeAll(d.bytes.written());
         return d.bytes.written().len;
     }
@@ -311,10 +329,57 @@ pub fn encode(gpa: Allocator, writer: *Io.Writer, image: Image.View, options: Op
     defer palette.deinit(gpa);
     var t = try targetOf(gpa, image, options.reduce, options.icc != null, &palette);
     defer t.deinit(gpa);
+    const stream = try deflatedRows(gpa, image, &t, .of(options, t.colour, t.depth));
+    defer gpa.free(stream);
+
+    writer.writeAll(chunks.signature) catch return error.WriteFailed;
+    try writeChunk(writer, "IHDR", &headerOf(image.width, image.height, &t));
+    _ = try described.write(writer);
+    if (t.colour == .palette) _ = try writePalette(writer, t.palette);
+    var at: usize = 0;
+    while (at < stream.len) {
+        const len = @min(stream.len - at, most_idat);
+        try writeChunk(writer, "IDAT", stream[at..][0..len]);
+        at += len;
+    }
+    try writeChunk(writer, "IEND", "");
+}
+
+/// The most of a whole image's stream a chunk holds.
+pub const most_idat = 1 << 20;
+
+/// IHDR's fields, of an image written without interlacing.
+pub fn headerOf(width: Image.Dimension, height: Image.Dimension, t: *const Target) [13]u8 {
+    var ihdr: [13]u8 = @splat(0);
+    std.mem.writeInt(u32, ihdr[0..4], width.raw(), .big);
+    std.mem.writeInt(u32, ihdr[4..8], height.raw(), .big);
+    ihdr[8] = t.depth;
+    ihdr[9] = @backingInt(t.colour);
+    return ihdr;
+}
+
+/// PLTE, and tRNS up to the last entry that is not opaque: the bytes written.
+pub fn writePalette(writer: *Io.Writer, entries: []const [4]u8) error{WriteFailed}!u64 {
+    var plte: [256 * 3]u8 = undefined;
+    var trns: [256]u8 = undefined;
+    var last_clear: usize = 0;
+    for (entries, 0..) |c, i| {
+        @memcpy(plte[i * 3 ..][0..3], c[0..3]);
+        trns[i] = c[3];
+        if (c[3] != 255) last_clear = i + 1;
+    }
+    try writeChunk(writer, "PLTE", plte[0 .. entries.len * 3]);
+    if (last_clear == 0) return 12 + 3 * entries.len;
+    try writeChunk(writer, "tRNS", trns[0..last_clear]);
+    return 24 + 3 * entries.len + last_clear;
+}
+
+/// The rows of `image` as `t` has them, filtered and compressed: the zlib stream,
+/// the caller's to free.
+pub fn deflatedRows(gpa: Allocator, image: Image.View, t: *const Target, plan: Plan) Allocator.Error![]u8 {
     const header: decode.Header = .{ .width = image.width, .height = image.height, .depth = t.depth, .colour = t.colour, .interlaced = false };
-    const w = image.width.raw();
     const h = image.height.raw();
-    const rb = header.rowBytes(w);
+    const rb = header.rowBytes(image.width.raw());
     const filtered = try gpa.alloc(u8, @as(usize, h) * (1 + rb));
     defer gpa.free(filtered);
     const raw = try gpa.alloc(u8, 2 * rb);
@@ -325,9 +390,8 @@ pub fn encode(gpa: Allocator, writer: *Io.Writer, image: Image.View, options: Op
     var current = raw[rb..][0..rb];
     @memset(prior, 0);
     const bpp = header.bpp();
-    const plan: Plan = .of(options, t.colour, t.depth);
     for (0..h) |y| {
-        packRow(image, y, &t, current);
+        packRow(image, y, t, current);
         filterRow(plan.filter, current, prior, bpp, trial, filtered[y * (1 + rb) ..][0 .. 1 + rb]);
         std.mem.swap([]u8, &prior, &current);
     }
@@ -335,44 +399,9 @@ pub fn encode(gpa: Allocator, writer: *Io.Writer, image: Image.View, options: Op
     var z = try warp.Compressor.init(gpa, .{ .level = plan.level.widen(u4), .strategy = plan.strategy(), .max_input = .fromRaw(filtered.len) });
     defer z.deinit();
     const stream = try gpa.alloc(u8, warp.Compressor.bound(filtered.len, .{}));
-    defer gpa.free(stream);
+    errdefer gpa.free(stream);
     const n = z.compress(filtered, stream, .{}) catch aegis.assert.never("a stream fits its bound");
-
-    writer.writeAll(chunks.signature) catch return error.WriteFailed;
-    var ihdr: [13]u8 = undefined;
-    std.mem.writeInt(u32, ihdr[0..4], w, .big);
-    std.mem.writeInt(u32, ihdr[4..8], h, .big);
-    ihdr[8] = t.depth;
-    ihdr[9] = @backingInt(t.colour);
-    ihdr[10] = 0;
-    ihdr[11] = 0;
-    ihdr[12] = 0;
-    try writeChunk(writer, "IHDR", &ihdr);
-    _ = try described.write(writer);
-    if (t.colour == .palette) {
-        const entries = t.palette;
-        const plte = try gpa.alloc(u8, entries.len * 3);
-        defer gpa.free(plte);
-        var last_clear: usize = 0;
-        for (entries, 0..) |e, i| {
-            @memcpy(plte[i * 3 ..][0..3], e[0..3]);
-            if (e[3] != 255) last_clear = i + 1;
-        }
-        try writeChunk(writer, "PLTE", plte);
-        if (last_clear > 0) {
-            const trns = try gpa.alloc(u8, last_clear);
-            defer gpa.free(trns);
-            for (trns, entries[0..last_clear]) |*a, e| a.* = e[3];
-            try writeChunk(writer, "tRNS", trns);
-        }
-    }
-    var at: usize = 0;
-    while (at < n) {
-        const len = @min(n - at, 1 << 20);
-        try writeChunk(writer, "IDAT", stream[at..][0..len]);
-        at += len;
-    }
-    try writeChunk(writer, "IEND", "");
+    return gpa.realloc(stream, n);
 }
 
 /// `current` filtered against `prior` into `out` (its filter byte first). The
@@ -402,7 +431,8 @@ fn filterRow(given: Filter, current: []const u8, prior: []const u8, bpp: usize, 
     filter.apply(best, current, prior, bpp, out[1..]);
 }
 
-/// The shape of an image an `Encoder` writes row by row.
+/// The shape of an image an `Encoder` writes row by row, or an `Animation` frame
+/// by frame.
 pub const Shape = struct {
     width: Image.Dimension,
     height: Image.Dimension,
@@ -447,9 +477,7 @@ pub const Encoder = struct {
     pub fn init(gpa: Allocator, writer: *Io.Writer, shape: Shape, options: Options) Error!Encoder {
         var described: Described = try .init(gpa, shape.format, options);
         defer described.deinit();
-        var none: std.ArrayList([4]u8) = .empty;
-        const probe: Image.View = .{ .width = shape.width, .height = shape.height, .format = shape.format, .stride = shape.format.rowBytes(shape.width.raw()), .pixels = &.{}, .palette = shape.palette };
-        const t = try targetOf(gpa, probe, false, options.icc != null, &none);
+        const t: Target = .of(shape);
         const header: decode.Header = .{ .width = shape.width, .height = shape.height, .depth = t.depth, .colour = t.colour, .interlaced = false };
         const rb = header.rowBytes(shape.width.raw());
         const rows = try gpa.alloc(u8, 3 * rb + (1 + rb) + idat_len);
@@ -493,31 +521,9 @@ pub const Encoder = struct {
     }
 
     fn writeHeader(e: *Encoder, described: *Described) RowsError!void {
-        var ihdr: [13]u8 = undefined;
-        std.mem.writeInt(u32, ihdr[0..4], e.shape.width.raw(), .big);
-        std.mem.writeInt(u32, ihdr[4..8], e.shape.height.raw(), .big);
-        ihdr[8] = e.target.depth;
-        ihdr[9] = @backingInt(e.target.colour);
-        ihdr[10] = 0;
-        ihdr[11] = 0;
-        ihdr[12] = 0;
-        try e.chunk("IHDR", &ihdr);
+        try e.chunk("IHDR", &headerOf(e.shape.width, e.shape.height, &e.target));
         e.written += try described.write(e.writer);
-        if (e.target.colour == .palette) try e.writePalette();
-    }
-
-    fn writePalette(e: *Encoder) RowsError!void {
-        const entries = e.target.palette;
-        var plte: [256 * 3]u8 = undefined;
-        var trns: [256]u8 = undefined;
-        var last_clear: usize = 0;
-        for (entries, 0..) |c, i| {
-            @memcpy(plte[i * 3 ..][0..3], c[0..3]);
-            trns[i] = c[3];
-            if (c[3] != 255) last_clear = i + 1;
-        }
-        try e.chunk("PLTE", plte[0 .. entries.len * 3]);
-        if (last_clear > 0) try e.chunk("tRNS", trns[0..last_clear]);
+        if (e.target.colour == .palette) e.written += try writePalette(e.writer, e.target.palette);
     }
 
     /// Write the next rows: `rows` holds whole rows of the shape's format,
@@ -576,12 +582,12 @@ pub const Encoder = struct {
     }
 };
 
-/// How rows are filtered and compressed.
-const Plan = struct {
+/// Private: how rows are filtered and compressed.
+pub const Plan = struct {
     level: Level,
     filter: Filter,
 
-    fn of(options: Options, colour: decode.Colour, depth: u5) Plan {
+    pub fn of(options: Options, colour: decode.Colour, depth: u5) Plan {
         const level: Level, const by: Filter = switch (options.mode) {
             .fast => .{ .literal(2), .sub },
             .default => .{ .literal(6), .least },
@@ -648,13 +654,20 @@ const Bits = struct {
     }
 };
 
-fn writeChunk(writer: *Io.Writer, comptime name: *const [4]u8, data: []const u8) error{WriteFailed}!void {
-    var len: [4]u8 = undefined;
-    std.mem.writeInt(u32, &len, @intCast(data.len), .big);
-    var crc: [4]u8 = undefined;
-    std.mem.writeInt(u32, &crc, warp.crc32(warp.crc32(0, name), data), .big);
-    writer.writeAll(&len) catch return error.WriteFailed;
-    writer.writeAll(name) catch return error.WriteFailed;
-    writer.writeAll(data) catch return error.WriteFailed;
-    writer.writeAll(&crc) catch return error.WriteFailed;
+pub fn writeChunk(writer: *Io.Writer, comptime name: *const [4]u8, data: []const u8) error{WriteFailed}!void {
+    return writeChunkOf(writer, name, &.{data});
+}
+
+/// A chunk whose data is `parts`, one after another.
+pub fn writeChunkOf(writer: *Io.Writer, comptime name: *const [4]u8, parts: []const []const u8) error{WriteFailed}!void {
+    var len: usize = 0;
+    var crc = warp.crc32(0, name);
+    for (parts) |part| {
+        len += part.len;
+        crc = warp.crc32(crc, part);
+    }
+    try writer.writeInt(u32, @intCast(len), .big);
+    try writer.writeAll(name);
+    for (parts) |part| try writer.writeAll(part);
+    try writer.writeInt(u32, crc, .big);
 }

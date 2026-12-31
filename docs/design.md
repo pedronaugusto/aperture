@@ -1,7 +1,7 @@
 # Design
 
-aperture is image codecs for Zig: PNG, JPEG, GIF, WebP, BMP, TGA, QOI, PNM, ICO, Radiance HDR and OpenEXR both ways,
-APNG decoding, pixel conversion, scaling and palette quantization. This describes the
+aperture is image codecs for Zig: PNG, APNG, JPEG, GIF, WebP, BMP, TGA, QOI, PNM, ICO, Radiance HDR and OpenEXR both ways,
+pixel conversion, scaling and palette quantization. This describes the
 implementation in this repository; change it with the code.
 
 ## Scope
@@ -9,7 +9,7 @@ implementation in this repository; change it with the code.
 In:
 
 - **PNG** both ways: every colour type and bit depth, Adam7, palette and `tRNS`, 16-bit samples, every
-  filter, APNG frames read, the ICC profile handed on. Writing chooses filters per row, or
+  filter, APNG frames read and written, the ICC profile handed on. Writing chooses filters per row, or
   takes the one asked for, at any of warp's levels, and the smallest lossless colour type the pixels allow.
 - **JPEG** decoding: baseline, extended and progressive; gray, YCbCr, RGB, CMYK and YCCK; every
   subsampling; restart intervals. Encoding: gray, 4:4:4, 4:2:2, 4:4:0, 4:2:0 and 4:1:1 at any
@@ -131,6 +131,14 @@ drawn pixel is cleared only by the disposal of the frame that drew it, which sta
 frame is held until the next one is known. A frame has the first one's palette where that holds its colours, else its
 own; one of more than 256 colours is quantized. A frame ends at the hundredth of a second nearest its time, so sixty a
 second keep their length. Colours are kept exactly wherever a frame has no more than its palette holds.
+
+## APNG written
+
+`png.AnimationEncoder` takes whole pictures of one format, which is the file's colour type, and holds the frames
+compressed until `finish`: their number stands before the first. A frame is the rectangle that changed, put in place
+of what it covers. Where every pixel that changed is opaque it is also tried drawn over, the others clear, which
+compresses better where little of the rectangle changed, and the smaller is kept; the fast mode does not try. A delay
+is kept as it is given where both of its numbers fit 16 bits.
 
 ## WebP written
 

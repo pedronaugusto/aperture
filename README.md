@@ -1,13 +1,13 @@
 # aperture
 
-aperture: image codecs for Zig: PNG, JPEG, GIF, WebP, BMP, ICO, TGA, QOI, PNM, Radiance HDR and OpenEXR
-both ways, APNG decoding, pixel conversion, scaling and palette quantization.
+aperture: image codecs for Zig: PNG, APNG, JPEG, GIF, WebP, BMP, ICO, TGA, QOI, PNM, Radiance HDR and OpenEXR
+both ways, pixel conversion, scaling and palette quantization.
 Every decoder reads from a std.Io.Reader, the header before any pixel, and holds every allocation
 and every unit of work to limits charged before they are spent, so an untrusted image can't buy unbounded
 memory or time. Built on warp (zlib and LZW) and aegis.
 
 PNG goes both ways (every colour type and bit depth, Adam7 read, palette and tRNS, 16-bit samples,
-the ICC profile, EXIF, XMP and texts handed on), whole or row by row, with APNG's frames read, and
+the ICC profile, EXIF, XMP and texts handed on), whole or row by row, an animation frame by frame, and
 PngSuite decodes to Wuffs's pixels bit for bit. GIF decodes every frame composited, with its disposal,
 transparency, delay and loop count, frame for frame as Wuffs composites Wuffs's test GIFs, and is
 written as a still image or an animation, each frame only what changed.

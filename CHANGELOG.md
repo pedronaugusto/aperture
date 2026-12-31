@@ -13,6 +13,7 @@ All notable changes to aperture are documented here. The format follows
 ### Added
 
 - JPEG written at 4:2:2, 4:4:0 and 4:1:1 too (`jpeg.Subsampling`), and with restart markers (`restart`).
+- `png.AnimationEncoder`: APNG written, a whole picture at a time, each frame only what changed.
 - `png.EncodeOptions` takes a `level`, 0 to 12, and a `filter`, one for every row or the least of each.
 
 ### Changed
