@@ -90,6 +90,17 @@ pub fn main(init: std.process.Init) !void {
     try aperture.png.encode(gpa, &file.writer, part, .{});
     // --- README:part ---
 
+    // A JPEG turned without loss.
+    var photo: std.Io.Writer.Allocating = .init(gpa);
+    defer photo.deinit();
+    try aperture.jpeg.encode(gpa, &photo.writer, .{ .width = .literal(16), .height = .literal(16), .format = .gray8, .stride = .fromRaw(16), .pixels = &@as([256]u8, @splat(90)) }, .{});
+    // --- README:turned ---
+    var turned: std.Io.Writer.Allocating = .init(gpa);
+    defer turned.deinit();
+    reader = .fixed(photo.written());
+    _ = try aperture.jpeg.transform(gpa, io, &reader, &turned.writer, .{ .turn = .rotate_90 });
+    // --- README:turned ---
+
     // Both as an icon, and the small one of it.
     // --- README:icon ---
     var icons: std.Io.Writer.Allocating = .init(gpa);

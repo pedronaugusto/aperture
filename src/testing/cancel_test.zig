@@ -180,6 +180,22 @@ test "jpeg: samples canceled at any point gives the same error when called again
     try testing.expect(after > 2);
 }
 
+test "jpeg: a turn canceled at any point writes nothing" {
+    const file = record(@embedFile("jpeg.corpus"), "testorig-422-baseline-q100");
+    var layer: Layer = .init(testing.io, .{ .after = 1 });
+    var after: usize = 1;
+    while (after < 100_000) : (after += 1) {
+        layer.state = .{ .after = after };
+        var r: std.Io.Reader = .fixed(file);
+        var out: std.Io.Writer.Allocating = .init(testing.allocator);
+        defer out.deinit();
+        if (aperture.jpeg.transform(testing.allocator, layer.io(), &r, &out.writer, .{})) |_| break else |err| try testing.expectEqual(error.Canceled, err);
+        try testing.expectEqual(@as(usize, 0), out.written().len);
+    } else return error.TestUnexpectedResult;
+    // As the scan is read, and as the blocks are moved.
+    try testing.expect(after > 4);
+}
+
 test "readRows stops at a cancel between bands of rows, and goes on after one" {
     const file = record(@embedFile("pngsuite.corpus"), "basn6a16");
     var r: std.Io.Reader = .fixed(file);

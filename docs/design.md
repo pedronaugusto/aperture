@@ -14,6 +14,7 @@ In:
 - **JPEG** decoding: baseline, extended and progressive; gray, YCbCr, RGB, CMYK and YCCK; every
   subsampling; restart intervals; the whole or a half, a quarter or an eighth of it. Encoding: gray, 4:4:4, 4:2:2, 4:4:0, 4:2:0 and 4:1:1 at any
   quality, with the standard Huffman tables, optimized ones or progressive scans, and restart markers.
+  Turning, mirroring and cutting one without loss.
 - **GIF** both ways: every frame composited with its disposal and transparency, delays, the loop count; a still
   image or an animation written.
 - **WebP** decoding: lossy (VP8) with its alpha (`ALPH`), lossless (VP8L), animations composited. Encoding: a still
@@ -122,6 +123,21 @@ file's end, whether the pixels were read or not.
 **EXIF written** is the caller's block, which holds for the pixels beside it. A block copied beside pixels that `orient`
 turned would have a viewer turn them twice; `setOrientation` sets the tag to `.normal`, in place. Nothing does so
 unasked, since an encoder cannot tell whether its pixels were turned.
+
+## JPEG turned without loss
+
+`jpeg.transform` moves a file's blocks of coefficients and turns each, as libjpeg-turbo's jpegtran does, and codes them
+anew: no sample is made, so none is rounded. What follows from blocks being whole:
+
+- A side to be mirrored that does not end where an MCU does is refused, or its last part left out where the caller says
+  so. jpegtran's default, to leave that part where it stood, gives a picture that is not the one turned, so it is not
+  offered; nor is a side shorter than an MCU written as it was.
+- A cut starts where an MCU does, at or before the place asked for. The part that was written is returned.
+
+The orientation in the EXIF block is applied first and then says `.normal`, since a picture turned with the tag left on
+it would be turned twice; `upright` says otherwise. The other segments are kept as they stand, or the profile alone, or
+none; Adobe's, which says how the samples are colour, always. A file whose components have too many blocks for one MCU,
+which jpegtran refuses, is written a scan to each. A coefficient past the ten bits that baseline codes is refused.
 
 ## GIF written
 
@@ -298,7 +314,7 @@ VP8L's coded image, does so once, for the image that picks its codes.
 
 PngSuite decodes to Wuffs's pixels bit for bit, or is refused where its name says it should be. Wuffs's test
 GIFs composite frame for frame as Wuffs composites them. JPEG decodes to libjpeg-turbo's samples bit for bit, at every scale,
-and encodes to libjpeg-turbo's files byte for byte. WebP lossless and lossy decode to libwebp's pixels bit for
+encodes to libjpeg-turbo's files byte for byte, and is turned to jpegtran's. WebP lossless and lossy decode to libwebp's pixels bit for
 bit, and its animations frame for frame as WebPAnimDecoder composites them. What the GIF encoder and the lossless WebP one write is
 read back by those decoders to the pixels given: any picture and animation the tests make up, and the corpora written
 again. A WebP with loss is held to its size, its exact alpha, and a greatest distance from the pixels given. Radiance HDR decodes to the floats OpenCV reads, and OpenEXR to those of its own library, bit for bit but for DWAA and

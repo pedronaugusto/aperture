@@ -190,6 +190,9 @@ pub const Decoder = struct {
     scans: u16 = 0,
     budget: aegis.bounded.Budget(usize),
     metadata: u32 = 0,
+    /// Private: every application segment and comment before the first scan, each
+    /// its marker, its length and its data, where they were asked for.
+    segments: ?std.ArrayList(u8) = null,
     /// Private: every component's plane is whole.
     decoded: bool = false,
     /// Private: a row of each component at the image's width, then one of
@@ -202,6 +205,12 @@ pub const Decoder = struct {
     /// Read SOI and every segment up to and including the first scan's
     /// header.
     pub fn init(gpa: Allocator, reader: *Io.Reader, options: Options) InitError!Decoder {
+        return open(gpa, reader, options, false);
+    }
+
+    /// Private: `init`, with the segments that hold no picture kept too where
+    /// `keep` says so.
+    pub fn open(gpa: Allocator, reader: *Io.Reader, options: Options, keep: bool) InitError!Decoder {
         var d: Decoder = .{
             .gpa = gpa,
             .src = .{ .in = reader, .diagnostic = options.diagnostic },
@@ -218,6 +227,7 @@ pub const Decoder = struct {
             .dc_tables = .{ huffman.standard_dc[0], huffman.standard_dc[1], null, null },
             .ac_tables = .{ huffman.standard_ac[0], huffman.standard_ac[1], null, null },
             .budget = .init(options.limits.memory.raw()),
+            .segments = if (keep) .empty else null,
         };
         errdefer d.freeMeta();
         if (try d.src.byte() != 0xFF or try d.src.byte() != markers.soi) return d.src.fail(error.Invalid, .signature, 0);
@@ -257,7 +267,8 @@ pub const Decoder = struct {
                 d.restart = try d.src.word();
             },
             markers.dac => return d.src.fail(error.Unsupported, .jpeg_arithmetic, at),
-            markers.com, markers.dnl => try d.skipSegment(),
+            markers.com => if (d.segments != null) try d.application(m) else try d.skipSegment(),
+            markers.dnl => try d.skipSegment(),
             else => if (markers.isApp(m)) try d.application(m) else return d.src.fail(error.Invalid, .jpeg_marker, at),
         }
     }
@@ -275,14 +286,14 @@ pub const Decoder = struct {
         const len = try d.src.word();
         if (len <= 2) return;
         const n: usize = len - 2;
-        const want: usize = switch (m) {
+        const want: usize = if (d.segments != null) n else switch (m) {
             0xE0 => 14,
             0xEE => 12,
             0xE1, 0xE2 => n,
             else => 0,
         };
         const keep = @min(n, want);
-        if (m == 0xE1 or m == 0xE2) {
+        if (m == 0xE1 or m == 0xE2 or d.segments != null) {
             d.metadata +|= @intCast(keep);
             if (aegis.units.Bytes(u32).fromRaw(d.metadata).compare(d.options.limits.metadata) == .gt) return d.src.fail(error.TooLarge, .limit, d.src.offset);
         }
@@ -291,6 +302,16 @@ pub const Decoder = struct {
         defer d.gpa.free(data);
         try d.src.take(data);
         try d.src.skip(n - keep);
+        if (d.segments) |*all| {
+            const need = all.items.len + 3 + keep;
+            if (need > all.capacity) {
+                const room = @max(need, 2 * all.capacity);
+                try d.charge(room);
+                try all.ensureTotalCapacityPrecise(d.gpa, room);
+            }
+            all.appendSliceAssumeCapacity(&.{ m, @intCast(len >> 8), @truncate(len) });
+            all.appendSliceAssumeCapacity(data);
+        }
         switch (m) {
             0xE0 => if (keep >= 14 and std.mem.eql(u8, data[0..5], "JFIF\x00")) {
                 d.jfif = true;
@@ -513,30 +534,39 @@ pub const Decoder = struct {
     fn planes(d: *Decoder, io: Io) ReadError!void {
         if (d.failed) |err| return err;
         if (d.decoded) return;
-        d.everyScan(io) catch |err| {
+        d.everyScan(io, .samples) catch |err| {
             d.failed = err;
             return err;
         };
         d.decoded = true;
     }
 
-    /// Every scan, and the planes its blocks make.
-    fn everyScan(d: *Decoder, io: Io) ReadError!void {
+    /// Private: every scan's coefficients, whole MCUs of each component's blocks
+    /// in `coefs`, and no samples.
+    pub fn coefficients(d: *Decoder, io: Io) ReadError!void {
+        return d.everyScan(io, .coefficients);
+    }
+
+    /// Every scan, and the planes its blocks make, or their coefficients alone.
+    fn everyScan(d: *Decoder, io: Io, want: enum { samples, coefficients }) ReadError!void {
         const across = pixel.PixelFormat.gray8.rowBytes(d.width.raw());
         const lines = across.mul(@as(usize, d.count) + 3) catch return d.src.fail(error.TooLarge, .limit, 0);
-        try d.charge(lines.raw());
-        d.lines = try d.gpa.alloc(u8, lines.raw());
+        if (want == .samples) {
+            try d.charge(lines.raw());
+            d.lines = try d.gpa.alloc(u8, lines.raw());
+        }
         const first = d.pending orelse aegis.assert.never("init reads the first scan's header");
         // A sequential scan of every component is the whole image.
         const single = !d.progressive and first.count == d.count;
         for (d.components[0..d.count]) |*c| {
             const size = coefficientBytes(usize, c.blocks_w, c.blocks_h) catch return d.src.fail(error.TooLarge, .limit, 0);
             const n = size.ratio(.fromRaw(@sizeOf(i16))) catch aegis.assert.never("a coefficient is two bytes, never none");
-            if (!single) {
+            if (!single or want == .coefficients) {
                 try d.charge(size.raw());
                 c.coefs = try d.gpa.alloc(i16, n);
                 @memset(c.coefs, 0);
             }
+            if (want == .coefficients) continue;
             // A sample a coefficient, or fewer in a smaller image.
             const samples_n = n / 64 * c.side * c.side;
             try d.charge(samples_n);
@@ -550,7 +580,7 @@ pub const Decoder = struct {
             try d.scan(io, s);
             try d.untilScan();
         }
-        if (!single) try d.render(io);
+        if (!single and want == .samples) try d.render(io);
     }
 
     /// Segments after a scan, up to the next scan's header or EOI. What
@@ -854,6 +884,8 @@ pub const Decoder = struct {
     }
 
     fn freeMeta(d: *Decoder) void {
+        if (d.segments) |*all| all.deinit(d.gpa);
+        d.segments = null;
         d.profile.data.deinit(d.gpa);
         d.icc = null;
         if (d.exif) |kept| d.gpa.free(kept);

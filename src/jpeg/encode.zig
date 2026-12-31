@@ -130,13 +130,13 @@ pub const Error = error{
     UnsupportedXmp,
 };
 
-/// JFIF's three fields of density.
-const Density = struct {
+/// Private: JFIF's three fields of density.
+pub const Density = struct {
     unit: u8,
     x: u16,
     y: u16,
 
-    fn of(given: ?Info.Density) error{UnsupportedDensity}!Density {
+    pub fn of(given: ?Info.Density) error{UnsupportedDensity}!Density {
         // Square pixels and no length, as libjpeg writes it.
         const d = given orelse return .{ .unit = 0, .x = 1, .y = 1 };
         const across = d.x.widen(u32);
@@ -163,6 +163,14 @@ const Density = struct {
             };
         }
         return error.UnsupportedDensity;
+    }
+
+    /// JFIF 1.01's segment with it and no thumbnail.
+    pub fn write(d: Density, writer: *Io.Writer) Io.Writer.Error!void {
+        try writer.writeAll(&.{ 0xff, 0xe0, 0, 16, 'J', 'F', 'I', 'F', 0, 1, 1, d.unit });
+        try writer.writeInt(u16, d.x, .big);
+        try writer.writeInt(u16, d.y, .big);
+        try writer.writeAll(&.{ 0, 0 });
     }
 };
 
@@ -205,8 +213,10 @@ pub const Component = struct {
     id: u8,
     h: u8,
     v: u8,
-    /// Its quantization and Huffman tables: 0 luminance, 1 chrominance.
+    /// Its Huffman tables: 0 luminance, 1 chrominance.
     table: u1,
+    /// Its quantization table's place among the frame's.
+    quant: u2 = 0,
     /// The blocks the image covers, and with an MCU's past it.
     blocks_w: u32 = 0,
     blocks_h: u32 = 0,
@@ -231,20 +241,13 @@ pub fn encode(gpa: Allocator, writer: *Io.Writer, image: Image.View, options: Op
     const across, const down = if (gray) .{ 1, 1 } else options.subsampling.pixels();
     var all = [3]Component{
         .{ .id = 1, .h = across, .v = down, .table = 0 },
-        .{ .id = 2, .h = 1, .v = 1, .table = 1 },
-        .{ .id = 3, .h = 1, .v = 1, .table = 1 },
+        .{ .id = 2, .h = 1, .v = 1, .table = 1, .quant = 1 },
+        .{ .id = 3, .h = 1, .v = 1, .table = 1, .quant = 1 },
     };
     const comps = all[0..if (gray) 1 else 3];
     const max_h: u32 = comps[0].h;
     const max_v: u32 = comps[0].v;
-    const mcus_w = (w + 8 * max_h - 1) / (8 * max_h);
-    const mcus_h = (h + 8 * max_v - 1) / (8 * max_v);
-    for (comps) |*c| {
-        c.blocks_w = (w * c.h + 8 * max_h - 1) / (8 * max_h);
-        c.blocks_h = (h * c.v + 8 * max_v - 1) / (8 * max_v);
-        c.padded_w = if (comps.len > 1) mcus_w * c.h else c.blocks_w;
-        c.padded_h = if (comps.len > 1) mcus_h * c.v else c.blocks_h;
-    }
+    const mcus = layOut(comps, .{ w, h });
     defer for (comps) |c| gpa.free(c.coefs);
 
     const quant = fdct.tables(options.quality);
@@ -258,67 +261,167 @@ pub fn encode(gpa: Allocator, writer: *Io.Writer, image: Image.View, options: Op
             c.coefs = try gpa.alloc([64]i16, @as(usize, c.padded_w) * c.padded_h);
             const div: fdct.Divisors = .init(&quant[c.table]);
             blocks(c, samples, &div);
+            pad(c);
         }
     }
 
-    // SOI, JFIF 1.01 with its density and no thumbnail.
-    try writer.writeAll(&.{ 0xff, 0xd8, 0xff, 0xe0, 0, 16, 'J', 'F', 'I', 'F', 0, 1, 1, density.unit });
-    try writer.writeInt(u16, density.x, .big);
-    try writer.writeInt(u16, density.y, .big);
-    try writer.writeAll(&.{ 0, 0 });
+    try writer.writeAll(&.{ 0xff, markers.soi });
+    try density.write(writer);
     if (options.exif) |tiff| try writeApp1(writer, exif.prefix, tiff);
     if (options.xmp) |packet| try writeApp1(writer, markers.xmp_tag, packet);
     if (options.icc) |profile| try writeProfile(writer, profile);
-    // DQT, each table once, in zigzag order.
-    for (comps, 0..) |c, ci| {
-        if (ci > 0 and c.table == comps[ci - 1].table) continue;
-        try writer.writeAll(&.{ 0xff, 0xdb, 0, 67, c.table });
-        for (huffman.natural[0..64]) |k| try writer.writeByte(@intCast(quant[c.table][k]));
-    }
-    // SOF0, baseline, or SOF2, progressive; 8 bits.
-    try writer.writeAll(&.{ 0xff, if (options.progressive) 0xc2 else 0xc0 });
-    try writer.writeInt(u16, @intCast(8 + 3 * comps.len), .big);
-    try writer.writeByte(8);
-    try writer.writeInt(u16, @intCast(h), .big);
-    try writer.writeInt(u16, @intCast(w), .big);
-    try writer.writeByte(@intCast(comps.len));
-    for (comps) |c| try writer.writeAll(&.{ c.id, (c.h << 4) | c.v, c.table });
-    if (options.progressive) {
-        const scans: []const Scan = if (gray) &gray_scans else &colour_scans;
-        var told: u16 = 0;
-        for (scans) |scan| try progressiveScan(writer, comps, scan, .{ mcus_w, mcus_h }, options.restart, &told);
-    } else try sequential(writer, comps, options.optimize, .{ mcus_w, mcus_h }, options.restart);
-    try writer.writeAll(&.{ 0xff, 0xd9 });
+    try writeFrame(writer, comps, .{
+        .size = .{ w, h },
+        .mcus = mcus,
+        .quant = &quant,
+        .optimize = options.optimize,
+        .progressive = options.progressive,
+        .restart = options.restart,
+    });
 }
 
-/// The one scan of a sequential JPEG: its tables (standard, or optimized
-/// from its symbols), every component interleaved.
-fn sequential(writer: *Io.Writer, comps: []const Component, optimize: bool, mcus: [2]u32, restart: Restart) Error!void {
-    const gray = comps.len == 1;
+/// Private: the blocks of each of `comps` in an image of `size` pixels, and the
+/// MCUs across and down.
+pub fn layOut(comps: []Component, size: [2]u32) [2]u32 {
+    const w, const h = size;
+    var max_h: u32 = 1;
+    var max_v: u32 = 1;
+    for (comps) |c| {
+        max_h = @max(max_h, c.h);
+        max_v = @max(max_v, c.v);
+    }
+    const mcus = [2]u32{ (w + 8 * max_h - 1) / (8 * max_h), (h + 8 * max_v - 1) / (8 * max_v) };
+    for (comps) |*c| {
+        c.blocks_w = (w * c.h + 8 * max_h - 1) / (8 * max_h);
+        c.blocks_h = (h * c.v + 8 * max_v - 1) / (8 * max_v);
+        c.padded_w = if (comps.len > 1) mcus[0] * c.h else c.blocks_w;
+        c.padded_h = if (comps.len > 1) mcus[1] * c.v else c.blocks_h;
+    }
+    return mcus;
+}
+
+/// Private: what a frame is written with beside its components.
+pub const Frame = struct {
+    /// Pixels, and MCUs, across and down.
+    size: [2]u32,
+    mcus: [2]u32,
+    /// The tables that the components name, natural order.
+    quant: []const [64]u16,
+    optimize: bool,
+    progressive: bool,
+    restart: Restart,
+};
+
+/// The most blocks an MCU has (T.81, B.2.3).
+const max_blocks = 10;
+
+/// The components of a scan of them all: that one, or, where an MCU of it would
+/// have too many blocks, one each.
+fn grouped(comps: []const Component) usize {
+    var n: usize = 0;
+    for (comps) |c| n += @as(usize, c.h) * c.v;
+    return if (n > max_blocks) 1 else comps.len;
+}
+
+/// Private: whether every coefficient of `comps` has a code: ten bits of an
+/// AC one and eleven of a DC one's difference from the last, the most that those
+/// of 8-bit samples take.
+pub fn codable(comps: []const Component, f: Frame) bool {
+    for (comps) |c| for (c.coefs) |*b| for (b[1..]) |v| {
+        if (@abs(v) > 1023) return false;
+    };
+    const together = grouped(comps);
+    var from: usize = 0;
+    while (from < comps.len) : (from += together) {
+        const scan = comps[from..][0..together];
+        var last: [4]i32 = @splat(0);
+        var order: Order = .init(scan, f.mcus, f.restart.interval(Order.init(scan, f.mcus, 0).mcus_w));
+        while (order.next()) |b| {
+            if (b.restart != null) last = @splat(0);
+            const dc = scan[b.ci].coefs[b.at][0];
+            if (@abs(dc - last[b.ci]) > 2047) return false;
+            last[b.ci] = dc;
+        }
+    }
+    return true;
+}
+
+/// What writing a frame can fail with: `Error`'s two.
+const FrameError = error{ WriteFailed, TooLarge };
+
+/// Private: the frame from its quantization tables to EOI.
+pub fn writeFrame(writer: *Io.Writer, comps: []const Component, f: Frame) FrameError!void {
+    // DQT, each table once, in zigzag order, of 16 bits where it needs them.
+    var told: [4]bool = @splat(false);
+    var any_wide = false;
+    for (comps) |c| {
+        if (told[c.quant]) continue;
+        told[c.quant] = true;
+        const steps = &f.quant[c.quant];
+        const wide = std.mem.max(u16, steps) > 255;
+        any_wide = any_wide or wide;
+        try writer.writeAll(&.{ 0xff, markers.dqt, 0, if (wide) 131 else 67, (@as(u8, @intFromBool(wide)) << 4) | c.quant });
+        for (huffman.natural[0..64]) |k| if (wide) try writer.writeInt(u16, steps[k], .big) else try writer.writeByte(@intCast(steps[k]));
+    }
+    // SOF0, baseline, SOF1, extended, or SOF2, progressive; 8 bits.
+    try writer.writeAll(&.{ 0xff, if (f.progressive) 0xc2 else if (any_wide) 0xc1 else 0xc0 });
+    try writer.writeInt(u16, @intCast(8 + 3 * comps.len), .big);
+    try writer.writeByte(8);
+    try writer.writeInt(u16, @intCast(f.size[1]), .big);
+    try writer.writeInt(u16, @intCast(f.size[0]), .big);
+    try writer.writeByte(@intCast(comps.len));
+    for (comps) |c| try writer.writeAll(&.{ c.id, (c.h << 4) | c.v, c.quant });
+    const together = grouped(comps);
+    if (f.progressive) {
+        var interval: u16 = 0;
+        for (scansOf(comps)) |scan| {
+            const step = @min(scan.comps.len, together);
+            var from: usize = 0;
+            while (from < scan.comps.len) : (from += step) {
+                var part = scan;
+                part.comps = scan.comps[from..][0..step];
+                try progressiveScan(writer, comps, part, f.mcus, f.restart, &interval);
+            }
+        }
+    } else {
+        var from: usize = 0;
+        while (from < comps.len) : (from += together) try sequential(writer, comps[from..][0..together], f.optimize, f.mcus, f.restart);
+    }
+    try writer.writeAll(&.{ 0xff, markers.eoi });
+}
+
+/// A scan of a sequential JPEG: its tables (standard, or optimized
+/// from its symbols), its components interleaved.
+fn sequential(writer: *Io.Writer, comps: []const Component, optimize: bool, mcus: [2]u32, restart: Restart) FrameError!void {
+    var used: [2]bool = @splat(false);
+    for (comps) |c| used[c.table] = true;
     var dc: [2]entropy.Spec = .{ entropy.dc_luminance, entropy.dc_chrominance };
     var ac: [2]entropy.Spec = .{ entropy.ac_luminance, entropy.ac_chrominance };
     const every = restart.interval(Order.init(comps, mcus, 0).mcus_w);
     if (optimize) {
         var dc_freq: [2][257]i64 = @splat(@splat(0));
         var ac_freq: [2][257]i64 = @splat(@splat(0));
-        var last: [3]i32 = @splat(0);
+        var last: [4]i32 = @splat(0);
         var order: Order = .init(comps, mcus, every);
         while (order.next()) |b| {
             if (b.restart != null) last = @splat(0);
             count(&order.comps[b.ci].coefs[b.at], last[b.ci], &dc_freq[order.comps[b.ci].table], &ac_freq[order.comps[b.ci].table]);
             last[b.ci] = order.comps[b.ci].coefs[b.at][0];
         }
-        for (0..@as(usize, if (gray) 1 else 2)) |t| {
+        for (0..2) |t| {
+            if (!used[t]) continue;
             dc[t] = entropy.optimal(&dc_freq[t]) orelse return error.TooLarge;
             ac[t] = entropy.optimal(&ac_freq[t]) orelse return error.TooLarge;
         }
     }
 
     // DHT, each table once, DC then AC.
-    for (comps, 0..) |c, ci| {
-        if (ci > 0 and c.table == comps[ci - 1].table) continue;
-        try table(writer, 0x00 | @as(u8, c.table), &dc[c.table]);
-        try table(writer, 0x10 | @as(u8, c.table), &ac[c.table]);
+    for (0..2) |i| {
+        // The first component's before the other.
+        const t = comps[0].table ^ @as(u1, @intCast(i));
+        if (!used[t]) continue;
+        try table(writer, 0x00 | @as(u8, t), &dc[t]);
+        try table(writer, 0x10 | @as(u8, t), &ac[t]);
     }
     if (every > 0) try writeInterval(writer, every);
     // SOS: every component, coefficients 0 to 63, no approximation.
@@ -331,7 +434,7 @@ fn sequential(writer: *Io.Writer, comps: []const Component, optimize: bool, mcus
     const codes_dc = [2]entropy.Codes{ .init(&dc[0]), .init(&dc[1]) };
     const codes_ac = [2]entropy.Codes{ .init(&ac[0]), .init(&ac[1]) };
     var bits: entropy.Bits = .{ .out = writer };
-    var last: [3]i32 = @splat(0);
+    var last: [4]i32 = @splat(0);
     var order: Order = .init(comps, mcus, every);
     while (order.next()) |b| {
         const c = order.comps[b.ci];
@@ -379,21 +482,41 @@ const colour_scans = [_]Scan{
     .{ .comps = &.{0}, .ss = 1, .se = 63, .ah = 1, .al = 0 },
 };
 
-/// Its scans for one component.
-const gray_scans = [_]Scan{
-    .{ .comps = &.{0}, .ss = 0, .se = 0, .ah = 0, .al = 1 },
-    .{ .comps = &.{0}, .ss = 1, .se = 5, .ah = 0, .al = 2 },
-    .{ .comps = &.{0}, .ss = 6, .se = 63, .ah = 0, .al = 2 },
-    .{ .comps = &.{0}, .ss = 1, .se = 63, .ah = 2, .al = 1 },
-    .{ .comps = &.{0}, .ss = 0, .se = 0, .ah = 1, .al = 0 },
-    .{ .comps = &.{0}, .ss = 1, .se = 63, .ah = 1, .al = 0 },
-};
+/// Its scans for `n` components of any other kind: the DC of all, each one's
+/// first five AC, each one's rest, then the bits left, one at a time.
+fn plainScans(comptime n: comptime_int) [2 + 4 * n]Scan {
+    const every = [4]u8{ 0, 1, 2, 3 };
+    var out: [2 + 4 * n]Scan = undefined;
+    out[0] = .{ .comps = every[0..n], .ss = 0, .se = 0, .ah = 0, .al = 1 };
+    out[1 + 3 * n] = .{ .comps = every[0..n], .ss = 0, .se = 0, .ah = 1, .al = 0 };
+    for (0..n) |i| {
+        const one = every[i..][0..1];
+        out[1 + i] = .{ .comps = one, .ss = 1, .se = 5, .ah = 0, .al = 2 };
+        out[1 + n + i] = .{ .comps = one, .ss = 6, .se = 63, .ah = 0, .al = 2 };
+        out[1 + 2 * n + i] = .{ .comps = one, .ss = 1, .se = 63, .ah = 2, .al = 1 };
+        out[2 + 3 * n + i] = .{ .comps = one, .ss = 1, .se = 63, .ah = 1, .al = 0 };
+    }
+    return out;
+}
+
+const one_scans = plainScans(1);
+const three_scans = plainScans(3);
+const four_scans = plainScans(4);
+
+fn scansOf(comps: []const Component) []const Scan {
+    return switch (comps.len) {
+        1 => &one_scans,
+        3 => if (comps[1].table == 1) &colour_scans else &three_scans,
+        4 => &four_scans,
+        else => aegis.assert.never("a frame of one, three or four components"),
+    };
+}
 
 /// A progressive scan: its symbols counted for its tables (but a DC
 /// refinement's, which has none), its DHT, DRI where the interval is another
 /// than the one `told` last, and SOS, then its data.
-fn progressiveScan(writer: *Io.Writer, all: []const Component, scan: Scan, mcus: [2]u32, restart: Restart, told: *u16) Error!void {
-    var comps: [3]Component = undefined;
+fn progressiveScan(writer: *Io.Writer, all: []const Component, scan: Scan, mcus: [2]u32, restart: Restart, told: *u16) FrameError!void {
+    var comps: [4]Component = undefined;
     for (scan.comps, 0..) |c, i| comps[i] = all[c];
     const in_scan = comps[0..scan.comps.len];
     const dc_band = scan.ss == 0;
@@ -440,7 +563,7 @@ const Coder = struct {
     codes: [2]entropy.Codes = undefined,
     /// The AC table of the scan's component.
     table: u1 = 0,
-    last: [3]i32 = @splat(0),
+    last: [4]i32 = @splat(0),
     /// Blocks whose band ended in zeros, not yet coded.
     eobrun: u32 = 0,
     /// Correction bits held for the run: `be` of them.
@@ -646,22 +769,25 @@ fn mean(comptime across: usize, comptime down: usize, plane: []const u8, size: [
     }
 }
 
-/// Every block of `c` the image covers transformed and quantized; the
-/// blocks past it that complete an MCU zero, but for a DC: a block right
-/// of the image takes the one left of it, a row below the image takes, in
-/// each MCU, the last block of the row above.
+/// Every block of `c` the image covers transformed and quantized.
 fn blocks(c: *Component, samples: []const u8, div: *const fdct.Divisors) void {
     const cols = @as(usize, c.blocks_w) * 8;
+    for (0..c.blocks_h) |by| for (0..c.blocks_w) |bx| {
+        var ws: [64]i32 = undefined;
+        for (0..8) |r| for (0..8) |k| {
+            ws[r * 8 + k] = @as(i32, samples[(by * 8 + r) * cols + bx * 8 + k]) - 128;
+        };
+        fdct.forward(&ws);
+        div.quantize(&ws, &c.coefs[by * c.padded_w + bx]);
+    };
+}
+
+/// Private: the blocks past the image that complete an MCU zero, but for a DC: a
+/// block right of the image takes the one left of it, a row below the image
+/// takes, in each MCU, the last block of the row above.
+pub fn pad(c: *Component) void {
     const pw = c.padded_w;
     for (0..c.blocks_h) |by| {
-        for (0..c.blocks_w) |bx| {
-            var ws: [64]i32 = undefined;
-            for (0..8) |r| for (0..8) |k| {
-                ws[r * 8 + k] = @as(i32, samples[(by * 8 + r) * cols + bx * 8 + k]) - 128;
-            };
-            fdct.forward(&ws);
-            div.quantize(&ws, &c.coefs[by * pw + bx]);
-        }
         for (c.blocks_w..pw) |bx| {
             c.coefs[by * pw + bx] = @splat(0);
             c.coefs[by * pw + bx][0] = c.coefs[by * pw + bx - 1][0];

@@ -27,6 +27,16 @@ pub const EncodeOptions = encode_.Options;
 pub const EncodeError = encode_.Error;
 pub const Subsampling = encode_.Subsampling;
 pub const Restart = encode_.Restart;
+
+const transform_ = @import("jpeg/transform.zig");
+
+/// Turn, mirror or cut a JPEG without loss, from a reader to a writer.
+pub const transform = transform_.transform;
+pub const TransformOptions = transform_.Options;
+pub const TransformError = transform_.Error;
+pub const TransformEdge = transform_.Edge;
+pub const TransformMetadata = transform_.Metadata;
+
 /// The optimal Huffman table of symbol counts, as libjpeg-turbo's
 /// jpeg_gen_optimal_table makes it (for testing against it).
 pub const optimalTable = @import("jpeg/entropy.zig").optimal;
@@ -40,5 +50,6 @@ test {
     _ = @import("jpeg/fdct.zig");
     _ = @import("jpeg/entropy.zig");
     _ = encode_;
+    _ = transform_;
     _ = decode_;
 }

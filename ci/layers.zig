@@ -27,6 +27,7 @@ pub const layers: []const gantry.rules.Layer = &.{
     .{ .name = "jpeg parts", .patterns = &.{ "src/jpeg/markers.zig", "src/jpeg/huffman.zig", "src/jpeg/idct.zig", "src/jpeg/colour.zig", "src/jpeg/smooth.zig", "src/jpeg/fdct.zig", "src/jpeg/entropy.zig" } },
     .{ .name = "jpeg scans", .patterns = &.{"src/jpeg/progressive.zig"} },
     .{ .name = "jpeg codecs", .patterns = &.{ "src/jpeg/decode.zig", "src/jpeg/encode.zig" } },
+    .{ .name = "jpeg turned", .patterns = &.{"src/jpeg/transform.zig"} },
     .{ .name = "jpeg", .patterns = &.{"src/jpeg.zig"} },
     .{ .name = "webp tables", .patterns = &.{"src/webp/vp8/tables.zig"} },
     .{ .name = "webp parts", .patterns = &.{ "src/webp/vp8l.zig", "src/webp/vp8.zig" } },
@@ -49,7 +50,7 @@ const package_references = [_]gantry.rules.ReferenceRule{
     .{
         .name = "named dependencies",
         .unresolved_only = true,
-        .except_targets = &.{ "std", "aegis", "warp", "builtin", "shakedown", "pngsuite.corpus", "gif.corpus", "jpeg.corpus", "jpeg-encode.corpus", "jpeg-layouts.txt", "jpeg-scaled.txt", "webp.corpus", "light.corpus", "animated-red-blue.apng", "animated-red-blue.000000.nie", "animated-red-blue.000001.nie", "animated-red-blue.000002.nie", "animated-red-blue.000003.nie", "apng-skip-idat.png", "muybridge.apng" },
+        .except_targets = &.{ "std", "aegis", "warp", "builtin", "shakedown", "pngsuite.corpus", "gif.corpus", "jpeg.corpus", "jpeg-encode.corpus", "jpeg-layouts.txt", "jpeg-scaled.txt", "jpeg-turned.txt", "webp.corpus", "light.corpus", "animated-red-blue.apng", "animated-red-blue.000000.nie", "animated-red-blue.000001.nie", "animated-red-blue.000002.nie", "animated-red-blue.000003.nie", "apng-skip-idat.png", "muybridge.apng" },
     },
     .{ .name = "source siblings", .suffix = ".zig", .relative = true, .except_targets = &.{"src/**"} },
 };
@@ -110,6 +111,7 @@ pub const required = [_][]const u8{
     "src/jpeg/progressive.zig",
     "src/jpeg/decode.zig",
     "src/jpeg/encode.zig",
+    "src/jpeg/transform.zig",
     "src/jpeg.zig",
     "src/webp/vp8/tables.zig",
     "src/webp/vp8l.zig",

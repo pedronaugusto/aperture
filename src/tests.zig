@@ -9,6 +9,7 @@ test {
     _ = @import("testing/gif_encode_test.zig");
     _ = @import("testing/jpeg_test.zig");
     _ = @import("testing/jpeg_encode_test.zig");
+    _ = @import("testing/jpeg_transform_test.zig");
     _ = @import("testing/webp_test.zig");
     _ = @import("testing/webp_encode_test.zig");
     _ = @import("testing/webp_lossy_test.zig");

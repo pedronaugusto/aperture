@@ -12,6 +12,7 @@ All notable changes to aperture are documented here. The format follows
 
 ### Added
 
+- `jpeg.transform`: a JPEG turned, mirrored or cut without loss, upright by its EXIF block, its metadata kept.
 - `jpeg.DecodeOptions.scale`: a JPEG decoded at a half, a quarter or an eighth of its size, in less memory and time.
 - JPEG written at 4:2:2, 4:4:0 and 4:1:1 too (`jpeg.Subsampling`), and with restart markers (`restart`).
 - `png.AnimationEncoder`: APNG written, a whole picture at a time, each frame only what changed.

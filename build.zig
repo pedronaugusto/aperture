@@ -39,6 +39,7 @@ pub fn dev(b: *std.Build, tools: type) void {
     root.addAnonymousImport("jpeg-encode.corpus", .{ .root_source_file = p.path("testdata/jpeg-encode.corpus") });
     root.addAnonymousImport("webp.corpus", .{ .root_source_file = p.path("testdata/webp.corpus") });
     root.addAnonymousImport("jpeg-scaled.txt", .{ .root_source_file = p.path("testdata/jpeg-scaled.txt") });
+    root.addAnonymousImport("jpeg-turned.txt", .{ .root_source_file = p.path("testdata/jpeg-turned.txt") });
     root.addAnonymousImport("jpeg-layouts.txt", .{ .root_source_file = p.path("testdata/jpeg-layouts.txt") });
     root.addAnonymousImport("light.corpus", .{ .root_source_file = p.path("testdata/light.corpus") });
     // Wuffs's own test images (google/wuffs b36a81d, test/data).

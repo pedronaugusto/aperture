@@ -12,7 +12,8 @@ PngSuite decodes to Wuffs's pixels bit for bit. GIF decodes every frame composit
 transparency, delay and loop count, frame for frame as Wuffs composites Wuffs's test GIFs, and is
 written as a still image or an animation, each frame only what changed.
 JPEG decodes baseline, extended and progressive files (gray, YCbCr, RGB, CMYK, YCCK, restart
-intervals) to libjpeg-turbo's samples bit for bit, whole or at a half, a quarter or an eighth. WebP decodes lossless and lossy images (with
+intervals) to libjpeg-turbo's samples bit for bit, whole or at a half, a quarter or an eighth,
+and is turned, mirrored and cut without loss as jpegtran does it. WebP decodes lossless and lossy images (with
 their alpha) to libwebp's pixels bit for bit, and its animations frame for frame as
 WebPAnimDecoder composites them, and is written as an image or an animation, without loss or at a
 quality. JPEG encodes gray, or colour at 4:4:4, 4:2:2, 4:4:0, 4:2:0 or 4:1:1, at any quality, with the
@@ -87,6 +88,18 @@ Take a part of it, a view of the same pixels that every call here takes as it ta
 ```zig
 const part = try image.view().crop(.{ .x = 1, .y = 0, .width = 2, .height = 2 });
 try aperture.png.encode(gpa, &file.writer, part, .{});
+```
+<!-- END GENERATED -->
+
+A JPEG is turned, mirrored or cut without decoding its pixels, so nothing of it is lost: the way its EXIF
+block says it is seen, then as asked.
+
+<!-- BEGIN GENERATED zig build docs -- turned -->
+```zig
+var turned: std.Io.Writer.Allocating = .init(gpa);
+defer turned.deinit();
+reader = .fixed(photo.written());
+_ = try aperture.jpeg.transform(gpa, io, &reader, &turned.writer, .{ .turn = .rotate_90 });
 ```
 <!-- END GENERATED -->
 
