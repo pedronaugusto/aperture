@@ -5,6 +5,8 @@ All notable changes to aperture are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-31
+
 ### Breaking
 
 - `aperture.Format`, which is `Info.Format`, has the member `tiff`, and `Diagnostic.Reason` six for it, from
@@ -28,6 +30,7 @@ All notable changes to aperture are documented here. The format follows
 ### Changed
 
 - A PNG of indices, or of gray in fewer than 8 bits, is written without filters, which makes it smaller.
+- Developed on preflight 0.28.0.
 
 ## [0.4.0] - 2026-12-31
 

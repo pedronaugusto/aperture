@@ -39,7 +39,7 @@ written too, OpenEXR as scan lines of 16 or 32-bit floats, uncompressed or by ZI
 ## Install
 
 Requires Zig 0.17.1. Fetch with
-`zig fetch --save "git+https://github.com/pedronaugusto/aperture#v0.4.0"`, then obtain the
+`zig fetch --save "git+https://github.com/pedronaugusto/aperture#v0.5.0"`, then obtain the
 `aperture` module through `b.dependency` and add it to your executable's imports. It depends on
 [aegis](https://github.com/pedronaugusto/aegis) and [warp](https://github.com/pedronaugusto/warp),
 which the fetch brings with it.
