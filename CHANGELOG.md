@@ -5,6 +5,8 @@ All notable changes to aperture are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-31
+
 ### Breaking
 
 - `aperture.Format`, which is `Info.Format`, has two members more, `hdr` and `exr`, and `Diagnostic.Reason` those of
@@ -38,6 +40,7 @@ All notable changes to aperture are documented here. The format follows
   scan keeps no coefficients, and `decode` makes no second copy of the image.
 - `convert` and every decoder turn a row from one 8-bit format to another by vectors where no sample is computed, as
   RGB to RGBA is. Between RGBA and BGRA, both premultiplied, a colour past its alpha is kept.
+- Developed on preflight 0.27.3.
 
 ## [0.3.0] - 2026-12-29
 

@@ -33,10 +33,16 @@ written too, OpenEXR as scan lines of 16 or 32-bit floats, uncompressed or by ZI
 ## Install
 
 Requires Zig 0.17.1. Fetch with
-`zig fetch --save "git+https://github.com/pedronaugusto/aperture#v0.3.0"`, then obtain the
+`zig fetch --save "git+https://github.com/pedronaugusto/aperture#v0.4.0"`, then obtain the
 `aperture` module through `b.dependency` and add it to your executable's imports. It depends on
 [aegis](https://github.com/pedronaugusto/aegis) and [warp](https://github.com/pedronaugusto/warp),
 which the fetch brings with it.
+
+## Stability
+
+aperture is 0.x and tracks Zig 0.17.x; 0.1.0 is its first release. A breaking change comes
+only in a minor release (0.1 to 0.2), with a CHANGELOG entry saying what changed and what to
+write instead; a patch release never breaks.
 
 ## Usage
 
@@ -186,6 +192,16 @@ Conversion widens 8-bit samples exactly (×257), narrows 16-bit ones to nearest,
 gray by BT.601 luma, and premultiplies alpha both ways with rounding. aperture assumes sRGB, and
 hands the ICC profile and what else a file says of its colours to the caller.
 
+## Scope
+
+- It opens no file: a decoder reads from a `std.Io.Reader`, an encoder writes to a `std.Io.Writer`.
+- It transforms no colours by a profile: samples are taken as sRGB, and the ICC profile and what else a file
+  says of its colours are handed to the caller.
+- It writes no APNG, and an animation as GIF or WebP.
+- It reads no JPEG of 12 bits a sample, without loss or by arithmetic codes.
+- Of OpenEXR it reads the first level of a tiled picture, and no deep samples.
+- It has no TIFF, AVIF, HEIF or JPEG XL, and draws no vector format.
+
 ## Built with
 
 - [Zig](https://ziglang.org) 0.17.1 and its standard library.
@@ -197,6 +213,19 @@ hands the ICC profile and what else a file says of its colours to the caller.
   [shakedown](https://github.com/pedronaugusto/shakedown) are dev dependencies a project that
   depends on aperture never sees.
 
+## Testing
+
+Development runs through bay. `bay test` runs the suite and the README's examples: every decoder against
+pictures and reference pixels in [testdata/](testdata/), every encoder by what the decoders read back, files cut
+short and damaged, limits, and allocations and reads that fail. Properties are shakedown `check` runs of seeded
+cases; `SHAKEDOWN_CASES` and `SHAKEDOWN_SEED` select a larger or a repeated run.
+
+[CI](.github/workflows/ci.yml) has three tiers. The ci tier, on every landing, runs the source checks, the
+documented snippets and the Debug suite on Linux, macOS and Windows. The release tier, which a tag requires,
+adds the optimised suites, the suite under a checking allocator, the cross compiles and the Windows and macOS links.
+The nightly tier adds arm64 Linux and Windows, musl, riscv64 Linux under QEMU and FreeBSD under KVM, the suite
+under ThreadSanitizer, the properties under Zig's fuzzer, and coverage.
+
 ## Credits
 
 This software is based in part on the work of the Independent JPEG Group. aperture's JPEG
@@ -207,12 +236,6 @@ the IJG's terms.
 OpenEXR's PIZ, B44, DWAA and DWAB are described only in the source of
 [OpenEXR](https://openexr.com), which aperture's code for them follows;
 [LICENSES/OpenEXR.md](LICENSES/OpenEXR.md) names it and holds OpenEXR's terms.
-
-## Stability
-
-aperture is 0.x and tracks Zig 0.17.x; 0.1.0 is its first release. A breaking change comes
-only in a minor release (0.1 to 0.2), with a CHANGELOG entry saying what changed and what to
-write instead; a patch release never breaks.
 
 ## Licence
 
