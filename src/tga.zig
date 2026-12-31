@@ -32,7 +32,7 @@ const signature = "TRUEVISION-XFILE.\x00";
 const footer_len = 8 + signature.len;
 
 /// What a file's image type says, less the bit for run-length coding.
-const Kind = enum(u8) { mapped = 1, true_colour = 2, gray = 3 };
+pub const Kind = enum(u8) { mapped = 1, true_colour = 2, gray = 3 };
 /// The bit of the image type that says packets, not pixels, are stored.
 const packed_bit = 8;
 

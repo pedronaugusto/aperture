@@ -49,7 +49,7 @@ pub const Codec = struct {
     /// The value of the most light.
     max: u16,
 
-    const Form = enum {
+    pub const Form = enum {
         /// P1: a digit a pixel, 1 for black.
         bit_digits,
         /// P2 and P3: a number a sample.
