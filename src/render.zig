@@ -57,6 +57,13 @@ pub const Sink = union(enum) {
     light: FloatImage.Mutable,
     pixels: Image.Mutable,
 
+    /// Makes the whole picture clear, and black.
+    pub fn clear(s: Sink) void {
+        switch (s) {
+            inline else => |m| for (0..m.height.raw()) |y| @memset(m.row(y), 0),
+        }
+    }
+
     /// `run` from `x` on in row `y`.
     pub fn put(s: Sink, x: usize, y: usize, run: []const [4]f32) void {
         switch (s) {

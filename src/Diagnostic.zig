@@ -126,6 +126,23 @@ pub const Reason = enum {
     /// A row whose runs do not fill it, or that begins with one of no pixel.
     hdr_row,
 
+    // OpenEXR.
+    /// A version or a flag aperture does not know (Unsupported), an attribute
+    /// that is not of its type or its length, one missing that every file has,
+    /// or a name past 255 bytes.
+    exr_header,
+    /// Channels that are none, out of the order of their names, of a type
+    /// OpenEXR does not define, or sampled so that they do not fit the window;
+    /// Unsupported, no picture in them, or not the layer asked for.
+    exr_channels,
+    /// Unsupported: deep data alone, or a kind of part aperture does not know.
+    exr_kind,
+    /// Unsupported: a compression aperture does not read.
+    exr_compression,
+    /// A block outside the picture, one given twice, or one longer than it
+    /// would be uncompressed.
+    exr_block,
+
     // TGA.
     /// A colour map type past 1 (Invalid), or rows stored interleaved
     /// (Unsupported).

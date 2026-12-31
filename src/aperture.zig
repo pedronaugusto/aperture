@@ -50,6 +50,8 @@ pub const qoi = @import("qoi.zig");
 pub const pnm = @import("pnm.zig");
 /// Radiance HDR, read: a picture of light.
 pub const hdr = @import("hdr.zig");
+/// OpenEXR, read: a picture of light.
+pub const exr = @import("exr.zig");
 /// TGA, both ways.
 pub const tga = @import("tga.zig");
 
@@ -80,6 +82,7 @@ pub fn detect(prefix: []const u8) ?Format {
     if (prefix.len >= 12 and std.mem.eql(u8, prefix[0..4], "RIFF") and std.mem.eql(u8, prefix[8..12], "WEBP")) return .webp;
     if (std.mem.startsWith(u8, prefix, "qoif")) return .qoi;
     if (std.mem.startsWith(u8, prefix, "#?RADIANCE\n") or std.mem.startsWith(u8, prefix, "#?RGBE\n")) return .hdr;
+    if (std.mem.startsWith(u8, prefix, "\x76\x2f\x31\x01")) return .exr;
     if (isPnm(prefix)) return .pnm;
     // An icon's type, with a picture in it.
     if (prefix.len >= 6 and std.mem.eql(u8, prefix[0..4], "\x00\x00\x01\x00") and !std.mem.eql(u8, prefix[4..6], "\x00\x00")) return .ico;
@@ -114,7 +117,7 @@ pub const DecodeOptions = struct {
 
 /// What `decode` can fail with, whichever format the image is in.
 /// `DecodeOptions.diagnostic` says where the bytes were refused and why.
-pub const DecodeError = png.InitError || png.ReadError || gif.InitError || gif.ReadError || jpeg.InitError || jpeg.ReadError || webp.InitError || webp.ReadError || qoi.InitError || qoi.ReadError || pnm.InitError || pnm.ReadError || tga.InitError || tga.ReadError || bmp.InitError || bmp.ReadError || ico.InitError || ico.ReadError || hdr.InitError || hdr.ReadError;
+pub const DecodeError = png.InitError || png.ReadError || gif.InitError || gif.ReadError || jpeg.InitError || jpeg.ReadError || webp.InitError || webp.ReadError || qoi.InitError || qoi.ReadError || pnm.InitError || pnm.ReadError || tga.InitError || tga.ReadError || bmp.InitError || bmp.ReadError || ico.InitError || ico.ReadError || hdr.InitError || hdr.ReadError || exr.InitError || exr.ReadError;
 
 /// One-shot: the format from the first bytes, or as `options` names it, its
 /// header, then the whole image (an icon's largest) converted to `want`. `io` is checked for a
@@ -211,6 +214,7 @@ test {
     _ = bmp;
     _ = ico;
     _ = hdr;
+    _ = exr;
     _ = FloatImage;
     _ = render_;
     _ = @import("Source.zig");
