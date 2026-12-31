@@ -93,6 +93,22 @@ pub const Source = struct {
         }
     }
 
+    /// The next `n` entropy-coded bytes (1 to 8) as `n` calls of
+    /// `entropyByte` give them, the first the most significant; null, and
+    /// nothing read, where the reader holds too few or a 0xFF is among them.
+    pub fn entropyBytes(s: *Source, n: u7) ?u64 {
+        if (s.marker != null) return null;
+        const ahead = s.in.buffered();
+        if (ahead.len < 8) return null;
+        const v = std.mem.readInt(u64, ahead[0..8], .big) >> @intCast(64 - 8 * n);
+        // A byte of 0xFF: one that is 0 in the complement.
+        const ones = 0x0101010101010101;
+        if ((~v -% ones) & v & (ones << 7) != 0) return null;
+        s.in.toss(n);
+        s.offset += n;
+        return v;
+    }
+
     /// The next entropy-coded byte, or null once a marker ends them (the
     /// marker kept for `nextMarker`). 0xFF 0x00 is a 0xFF byte; 0xFF fill
     /// bytes before either are skipped, as libjpeg skips them.
@@ -109,3 +125,24 @@ pub const Source = struct {
         }
     }
 };
+
+test "entropy-coded bytes read at once are those read one by one, and none past a 0xFF" {
+    const testing = std.testing;
+    // 0xFE and 0x00 beside each other, where a borrow could pass for a 0xFF.
+    const file = [_]u8{ 0xFE, 0x00, 0x7F, 0x80, 0xFE, 0x01, 0x00, 0x05, 0xFF, 0x00, 1, 2, 3, 4, 5, 6 };
+    for (0..file.len) |start| for (1..9) |n| {
+        var in: Io.Reader = .fixed(file[start..]);
+        var s: Source = .{ .in = &in, .diagnostic = null };
+        const stuffed = std.mem.findScalar(u8, file[start..][0..@min(n, file.len - start)], 0xFF) != null;
+        if (file.len - start < 8 or stuffed) {
+            try testing.expectEqual(@as(?u64, null), s.entropyBytes(@intCast(n)));
+            try testing.expectEqual(@as(u64, 0), s.offset);
+            continue;
+        }
+        var want: u64 = 0;
+        for (file[start..][0..n]) |b| want = want << 8 | b;
+        try testing.expectEqual(want, s.entropyBytes(@intCast(n)).?);
+        try testing.expectEqual(@as(u64, n), s.offset);
+        try testing.expectEqualSlices(u8, file[start + n ..], in.buffered());
+    };
+}

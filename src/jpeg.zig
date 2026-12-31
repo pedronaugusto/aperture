@@ -29,6 +29,7 @@ pub const Subsampling = encode_.Subsampling;
 pub const optimalTable = @import("jpeg/entropy.zig").optimal;
 
 test {
+    _ = @import("jpeg/markers.zig");
     _ = @import("jpeg/huffman.zig");
     _ = @import("jpeg/idct.zig");
     _ = @import("jpeg/colour.zig");

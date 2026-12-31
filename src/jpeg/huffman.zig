@@ -55,17 +55,31 @@ pub const standard_ac = [2]Raw{
 };
 
 /// A table's canonical codes: for each length, the largest code of that
-/// length (-1 for none) and where its symbols start.
+/// length (-1 for none) and where its symbols start; and the codes of 8 bits
+/// or fewer by the 8 bits that start with them.
 pub const Table = struct {
     max_code: [17]i32,
     offset: [17]i32,
     symbols: [256]u8,
+    short: [256]Short,
+    /// The coefficients whose code and value are both among the next
+    /// `whole_bits`; made for an AC table alone.
+    whole: [1 << whole_bits]Whole,
+
+    /// A code by the bits it starts: none of 8 bits or fewer has a `len` of 0.
+    const Short = struct { len: u8 = 0, symbol: u8 = 0 };
+
+    /// A coefficient by the bits it starts: the zeros before it, its value,
+    /// and the bits it takes, 0 where they are not all here.
+    pub const Whole = packed struct(u32) { value: i16 = 0, run: u8 = 0, len: u8 = 0 };
+
+    pub const whole_bits = 10;
 
     /// The codes of `raw`, refused as libjpeg refuses them: more than 256
     /// codes, a length whose codes run out of its bits (a code of all
     /// ones), or for a DC table a symbol past 15.
     pub fn init(raw: *const Raw, dc: bool) error{BadTable}!Table {
-        var t: Table = .{ .max_code = @splat(-1), .offset = @splat(0), .symbols = raw.symbols };
+        var t: Table = .{ .max_code = @splat(-1), .offset = @splat(0), .symbols = raw.symbols, .short = @splat(.{}), .whole = undefined };
         var code: i32 = 0;
         var p: i32 = 0;
         for (raw.counts, 1..) |n, len| {
@@ -78,12 +92,36 @@ pub const Table = struct {
             }
             // A code must fit its length's bits and never be all ones.
             if (n > 0 and code >= @as(i32, 1) << @intCast(len)) return error.BadTable;
+            if (len <= 8) for (0..n) |i| {
+                const spare: u3 = @intCast(8 - len);
+                const first = @as(usize, @intCast(code - n + @as(i32, @intCast(i)))) << spare;
+                @memset(t.short[first..][0 .. @as(usize, 1) << spare], .{ .len = @intCast(len), .symbol = raw.symbols[@as(usize, @intCast(p)) - n + i] });
+            };
             code <<= 1;
         }
-        if (dc) for (raw.symbols[0..@intCast(p)]) |s| if (s > 15) return error.BadTable;
+        if (dc) {
+            for (raw.symbols[0..@intCast(p)]) |s| if (s > 15) return error.BadTable;
+        } else for (&t.whole, 0..) |*w, bits| w.* = t.wholeOf(bits);
         return t;
     }
+
+    /// The coefficient that `bits` start, if they hold all of it.
+    fn wholeOf(t: *const Table, bits: usize) Whole {
+        const code = t.short[bits >> (whole_bits - 8)];
+        const size: u4 = @truncate(code.symbol);
+        const len = @as(usize, code.len) + size;
+        if (code.len == 0 or size == 0 or len > whole_bits) return .{};
+        const value: u32 = @intCast((bits >> @intCast(whole_bits - len)) & ((@as(usize, 1) << size) - 1));
+        return .{ .value = @intCast(extend(value, size)), .run = code.symbol >> 4, .len = @intCast(len) };
+    }
 };
+
+/// A value of `size` bits (1 to 16) as JPEG's EXTEND gives it: one whose top
+/// bit is clear is negative.
+fn extend(v: u32, size: u5) i32 {
+    const n: i32 = @intCast(v);
+    return if (n < @as(i32, 1) << (size - 1)) n - (@as(i32, 1) << size) + 1 else n;
+}
 
 pub const Error = error{
     /// The bits ran out at a marker, or no code of 16 bits or fewer is the
@@ -109,6 +147,14 @@ pub const Bits = struct {
     const min_get_bits = 57;
 
     fn fill(b: *Bits, src: *markers.Source) Error!void {
+        // The whole bytes that bring `left` to 57 or more, at once where the
+        // reader holds them and no 0xFF is among them.
+        const n = (64 - b.left) / 8;
+        if (n > 0) if (src.entropyBytes(n)) |bytes| {
+            b.buf = if (n == 8) bytes else (b.buf << @intCast(8 * n)) | bytes;
+            b.left += 8 * n;
+            return;
+        };
         while (b.left < min_get_bits) {
             const byte = try src.entropyByte() orelse return;
             b.buf = (b.buf << 8) | byte;
@@ -142,20 +188,20 @@ pub const Bits = struct {
     /// held (filling if fewer), a code of 8 bits or fewer is found among
     /// them; otherwise the code is read from 9 bits on (from 1 bit on when
     /// fewer than 8 can be held), a bit at a time.
-    pub fn decode(b: *Bits, src: *markers.Source, t: *const Table) Error!u8 {
-        var l: u7 = 1;
+    pub inline fn decode(b: *Bits, src: *markers.Source, t: *const Table) Error!u8 {
         if (b.left < 8) try b.fill(src);
         if (b.left >= 8) {
-            const look: i32 = @intCast((b.buf >> @intCast(b.left - 8)) & 0xFF);
-            for (1..9) |len| {
-                const code = look >> @intCast(8 - len);
-                if (code <= t.max_code[len]) {
-                    b.left -= @intCast(len);
-                    return t.symbols[@intCast(t.offset[len] + code)];
-                }
+            const code = t.short[@as(u8, @truncate(b.buf >> @intCast(b.left - 8)))];
+            if (code.len != 0) {
+                b.left -= @intCast(code.len);
+                return code.symbol;
             }
-            l = 9;
         }
+        return b.decodeLong(src, t);
+    }
+
+    fn decodeLong(b: *Bits, src: *markers.Source, t: *const Table) Error!u8 {
+        var l: u7 = if (b.left >= 8) 9 else 1;
         try b.need(src, l);
         var code: i32 = @intCast(b.take(l));
         while (l <= 16 and code > t.max_code[l]) {
@@ -167,11 +213,21 @@ pub const Bits = struct {
         return t.symbols[@intCast(t.offset[l] + code)];
     }
 
-    /// A value of `size` bits (1 to 16), as JPEG's EXTEND gives it: one
-    /// whose top bit is clear is negative.
+    /// The next coefficient through the AC table `t`, where the bits held
+    /// have all of it; null, and nothing taken, where `decode` is to read
+    /// it. It fills where `decode` does and nowhere else.
+    pub inline fn coefficient(b: *Bits, src: *markers.Source, t: *const Table) Error!?Table.Whole {
+        if (b.left < 8) try b.fill(src);
+        if (b.left < Table.whole_bits) return null;
+        const w = t.whole[@as(std.math.IntFittingRange(0, (1 << Table.whole_bits) - 1), @truncate(b.buf >> @intCast(b.left - Table.whole_bits)))];
+        if (w.len == 0) return null;
+        b.left -= @intCast(w.len);
+        return w;
+    }
+
+    /// A value of `size` bits (1 to 16), as `extend` reads it.
     pub fn receive(b: *Bits, src: *markers.Source, size: u5) Error!i32 {
-        const v: i32 = @intCast(try b.bits(src, size));
-        return if (v < @as(i32, 1) << (size - 1)) v - (@as(i32, 1) << size) + 1 else v;
+        return extend(try b.bits(src, size), size);
     }
 
     /// At a restart: a whole byte held unused is extraneous (libjpeg counts
@@ -200,6 +256,27 @@ pub const natural = blk: {
     @memcpy(n[0..64], &zz);
     break :blk n;
 };
+
+test "a coefficient read at once is the one its code and its bits give" {
+    for (standard_ac) |raw| {
+        const t = try Table.init(&raw, false);
+        var found: usize = 0;
+        for (0..1 << Table.whole_bits) |next| {
+            // The ten bits, then zeros: more than any code and its value take.
+            const file = [_]u8{ @intCast(next >> 2), @intCast((next & 3) << 6), 0, 0, 0, 0, 0, 0, 0xFF, markers.eoi };
+            var in: [2]std.Io.Reader = .{ .fixed(&file), .fixed(&file) };
+            var src: [2]markers.Source = .{ .{ .in = &in[0], .diagnostic = null }, .{ .in = &in[1], .diagnostic = null } };
+            var bits: [2]Bits = @splat(.{});
+            const w = try bits[0].coefficient(&src[0], &t) orelse continue;
+            found += 1;
+            const symbol = try bits[1].decode(&src[1], &t);
+            try std.testing.expectEqual(symbol >> 4, w.run);
+            try std.testing.expectEqual(try bits[1].receive(&src[1], @intCast(symbol & 15)), w.value);
+            try std.testing.expectEqual(bits[1].left, bits[0].left);
+        }
+        try std.testing.expect(found > 500);
+    }
+}
 
 test "the standard tables are canonical and decode their first codes" {
     for (standard_dc) |raw| _ = try Table.init(&raw, true);

@@ -1,6 +1,7 @@
 //! aperture's own rows, measured through shakedown on generated images:
 //! `png/decode/<kind>` (one-shot, to RGBA8), `png/rows/<kind>` (row by row),
-//! `png/encode/<mode>/<kind>`, `resize/<filter>/<kind>` (1920x1080 to
+//! `png/encode/<mode>/<kind>`, `jpeg/decode/<scans>/<sampling>/<kind>` (to
+//! RGBA8), `convert/<from>/<kind>` (to RGBA8), `resize/<filter>/<kind>` (1920x1080 to
 //! 960x540) and `quantize/256/<kind>`, each in images per second. Wuffs,
 //! libspng, zune-png, stb_image_resize2 and libimagequant are timed on the
 //! same images in trials (aperture/), never here.
@@ -128,6 +129,34 @@ const Resize = struct {
     }
 };
 
+const Convert = struct {
+    gpa: std.mem.Allocator,
+    image: aperture.View,
+    dst: []u8 = &.{},
+
+    fn setup(c: *Convert) Error!void {
+        const size = aperture.PixelFormat.rgba8.rowBytes(c.image.width.raw()).mul(c.image.height.raw()) catch return error.WrongOutput;
+        c.dst = try c.gpa.alloc(u8, size.raw());
+    }
+    fn teardown(c: *Convert) Error!void {
+        c.gpa.free(c.dst);
+    }
+    fn run(c: *Convert, units: u64) Error!void {
+        const out: aperture.Mutable = .{ .width = c.image.width, .height = c.image.height, .format = .rgba8, .stride = aperture.PixelFormat.rgba8.rowBytes(c.image.width.raw()), .pixels = c.dst };
+        var left = units;
+        while (left > 0) : (left -= 1) aperture.convert(out, c.image, .{}) catch return error.WrongOutput;
+    }
+};
+
+/// `image` in `format`, from the bench's arena.
+fn inFormat(arena: std.mem.Allocator, image: aperture.View, format: aperture.PixelFormat) !aperture.Image {
+    const stride = format.rowBytes(image.width.raw());
+    const px = try arena.alloc(u8, (try stride.mul(image.height.raw())).raw());
+    var out: aperture.Image = .{ .gpa = arena, .width = image.width, .height = image.height, .format = format, .stride = stride, .pixels = px };
+    try aperture.convert(out.mutable(), image, .{});
+    return out;
+}
+
 const Quantize = struct {
     gpa: std.mem.Allocator,
     image: aperture.View,
@@ -175,6 +204,17 @@ pub fn main(init: std.process.Init) !void {
         for (std.enums.values(aperture.png.EncodeMode)) |mode| {
             var enc: Encode = .{ .gpa = gpa, .image = image.view(), .mode = mode };
             try measure(gpa, io, out, options, Encode, &enc, try arena.print("png/encode/{t}/{t}", .{ mode, kind }));
+        }
+        for ([_]bool{ false, true }) |progressive| for (std.enums.values(aperture.jpeg.Subsampling)) |sampling| {
+            var jpeg: Io.Writer.Allocating = .init(arena);
+            try aperture.jpeg.encode(arena, &jpeg.writer, image.view(), .{ .subsampling = sampling, .progressive = progressive });
+            var jd: Decode = .{ .gpa = gpa, .io = io, .file = jpeg.written(), .rows = false };
+            try measure(gpa, io, out, options, Decode, &jd, try arena.print("jpeg/decode/{s}/{t}/{t}", .{ if (progressive) "progressive" else "baseline", sampling, kind }));
+        };
+        for ([_]aperture.PixelFormat{ .rgb8, .gray8, .bgra8 }) |from| {
+            var stored = try inFormat(arena, image.view(), from);
+            var cv: Convert = .{ .gpa = gpa, .image = stored.view() };
+            try measure(gpa, io, out, options, Convert, &cv, try arena.print("convert/{t}/{t}", .{ from, kind }));
         }
         for ([_]aperture.ResizeFilter{ .triangle, .catmull_rom, .lanczos3 }) |f| {
             var rs: Resize = .{ .gpa = gpa, .image = image.view(), .filter = f };

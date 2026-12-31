@@ -28,44 +28,51 @@ pub const Plane = struct {
     }
 };
 
-pub const Error = error{
-    /// A sampling ratio that is not a whole number (libjpeg refuses it too).
-    Unsupported,
-};
-
-/// Whether `p` can be brought to `hmax` by `vmax` sampling.
+/// Whether `h` by `v` sampling can be brought to `hmax` by `vmax`: libjpeg
+/// refuses a ratio that is not a whole number too.
 pub fn supported(h: u4, v: u4, hmax: u4, vmax: u4) bool {
     return hmax % h == 0 and vmax % v == 0;
 }
 
-/// `p` brought to the image's `width` by `height`, into `out` (rows
-/// `width` apart).
-pub fn upsample(p: Plane, hmax: u4, vmax: u4, width: usize, height: usize, out: []u8) Error!void {
-    if (!supported(p.h, p.v, hmax, vmax)) return error.Unsupported;
+/// Row `y` of the image as `p` gives it, brought to `hmax` by `vmax`
+/// sampling, which `supported` allows: `into.len` samples of it, made in
+/// `into`, or the plane's own where they are the image's already.
+pub fn line(p: Plane, hmax: u4, vmax: u4, y: usize, into: []u8) []const u8 {
     const hx = hmax / p.h;
     const vx = vmax / p.v;
-    for (0..height) |y| {
-        const dst = out[y * width ..][0..width];
-        if (hx == 1 and vx == 1) {
-            @memcpy(dst, p.row(y)[0..width]);
-        } else if (hx == 2 and vx == 1) {
-            if (p.width > 2) fancyAcross(p.row(y), p.width, dst) else box(p.row(y), 2, dst);
-        } else if (hx == 1 and vx == 2) {
-            // libjpeg's h1v2 is fancy at every width.
-            const in0 = p.row(y / 2);
-            const below = y % 2 == 1;
-            const in1 = p.clamped(@as(isize, @intCast(y / 2)) + @as(isize, if (below) 1 else -1));
-            const bias: u16 = if (below) 2 else 1;
-            for (dst, 0..) |*o, x| o.* = @intCast((@as(u16, in0[x]) * 3 + in1[x] + bias) >> 2);
-        } else if (hx == 2 and vx == 2 and p.width > 2) {
-            const in0 = p.row(y / 2);
-            const below = y % 2 == 1;
-            const in1 = p.clamped(@as(isize, @intCast(y / 2)) + @as(isize, if (below) 1 else -1));
-            fancyBoth(in0, in1, p.width, dst);
-        } else {
-            box(p.row(y / vx), hx, dst);
-        }
-    }
+    if (hx == 1 and vx == 1) return p.row(y)[0..into.len];
+    // The nearer row of two, and the one past it.
+    const near = p.row(y / vx);
+    if (vx == 2 and (hx == 1 or (hx == 2 and p.width > 2))) {
+        const below = y % 2 == 1;
+        const far = p.clamped(@as(isize, @intCast(y / 2)) + @as(isize, if (below) 1 else -1));
+        // libjpeg's h1v2 is fancy at every width.
+        if (hx == 1) fancyDown(near, far, if (below) 2 else 1, into) else fancyBoth(near, far, p.width, into);
+    } else if (hx == 2 and vx == 1 and p.width > 2) {
+        fancyAcross(near, p.width, into);
+    } else box(near, hx, into);
+    return into;
+}
+
+/// Samples taken at once.
+const lanes = 16;
+const Bytes = @Vector(lanes, u8);
+const Words = @Vector(lanes, u16);
+
+fn words(in: []const u8, at: usize) Words {
+    return @as(Bytes, in[at..][0..lanes].*);
+}
+
+/// `even` and `odd`, each sum over 2 to the `shift`, taken by turns.
+fn paired(even: Words, odd: Words, comptime shift: u4) [2 * lanes]u8 {
+    const mask = comptime blk: {
+        var m: [2 * lanes]i32 = undefined;
+        for (&m, 0..) |*o, i| o.* = if (i % 2 == 0) i / 2 else ~@as(i32, i / 2);
+        break :blk m;
+    };
+    const a: Bytes = @intCast(even >> @splat(shift));
+    const b: Bytes = @intCast(odd >> @splat(shift));
+    return @shuffle(u8, a, b, mask);
 }
 
 /// Each sample `n` times across, as far as `dst` reaches.
@@ -73,11 +80,28 @@ fn box(in: []const u8, n: usize, dst: []u8) void {
     for (dst, 0..) |*o, x| o.* = in[x / n];
 }
 
+/// jdsample.c's h1v2_fancy_upsample: 3/4 of the nearer row and 1/4 of the
+/// further.
+fn fancyDown(near: []const u8, far: []const u8, bias: u16, dst: []u8) void {
+    var x: usize = 0;
+    while (x + lanes <= dst.len) : (x += lanes) {
+        const sum = words(near, x) * @as(Words, @splat(3)) + words(far, x) + @as(Words, @splat(bias));
+        dst[x..][0..lanes].* = @as(Bytes, @intCast(sum >> @splat(2)));
+    }
+    while (x < dst.len) : (x += 1) dst[x] = @intCast((@as(u16, near[x]) * 3 + far[x] + bias) >> 2);
+}
+
 /// jdsample.c's h2v1_fancy_upsample: 3/4 of the nearer sample and 1/4 of
 /// the further, rounding alternately down and up; the edge samples kept.
 fn fancyAcross(in: []const u8, width: usize, dst: []u8) void {
     var out: [2]u8 = undefined;
-    for (0..width) |c| {
+    var c: usize = 0;
+    while (c < width) : (c += 1) {
+        // Between the edges, as many at once as their neighbours reach.
+        while (c > 0 and c + lanes < width and 2 * (c + lanes) <= dst.len) : (c += lanes) {
+            const three = words(in, c) * @as(Words, @splat(3));
+            dst[2 * c ..][0 .. 2 * lanes].* = paired(three + words(in, c - 1) + @as(Words, @splat(1)), three + words(in, c + 1) + @as(Words, @splat(2)), 2);
+        }
         const v: u16 = in[c];
         if (c == 0) {
             out = .{ in[0], @intCast((v * 3 + in[1] + 2) >> 2) };
@@ -100,8 +124,18 @@ fn fancyBoth(in0: []const u8, in1: []const u8, width: usize, dst: []u8) void {
             return @as(u16, a[c]) * 3 + b[c];
         }
     }.at;
+    const sums = struct {
+        fn at(a: []const u8, b: []const u8, c: usize) Words {
+            return words(a, c) * @as(Words, @splat(3)) + words(b, c);
+        }
+    }.at;
     var out: [2]u8 = undefined;
-    for (0..width) |c| {
+    var c: usize = 0;
+    while (c < width) : (c += 1) {
+        while (c > 0 and c + lanes < width and 2 * (c + lanes) <= dst.len) : (c += lanes) {
+            const three = sums(in0, in1, c) * @as(Words, @splat(3));
+            dst[2 * c ..][0 .. 2 * lanes].* = paired(three + sums(in0, in1, c - 1) + @as(Words, @splat(8)), three + sums(in0, in1, c + 1) + @as(Words, @splat(7)), 4);
+        }
         const this = sum(in0, in1, c);
         if (c == 0) {
             out = .{ @intCast((this * 4 + 8) >> 4), @intCast((this * 3 + sum(in0, in1, 1) + 7) >> 4) };
@@ -152,6 +186,53 @@ pub fn rgb(y: u8, cb: u8, cr: u8) [3]u8 {
     };
 }
 
+/// `rgb` of each pixel of a row, three bytes a pixel into `out`.
+pub fn rgbRow(y: []const u8, cb: []const u8, cr: []const u8, out: []u8) void {
+    var x: usize = 0;
+    while (x + lanes <= y.len) : (x += lanes) {
+        const luma: Shorts = @as(Bytes, y[x..][0..lanes].*);
+        const b = @as(Shorts, @as(Bytes, cb[x..][0..lanes].*)) - @as(Shorts, @splat(128));
+        const r = @as(Shorts, @as(Bytes, cr[x..][0..lanes].*)) - @as(Shorts, @splat(128));
+        // Each weight less its whole part, which is added by itself, fits 16
+        // bits, and its product with a sample 32.
+        const red = luma + r + weighed(r, fix(1.40200) - one, b, 0);
+        const green = luma - r + weighed(r, one - fix(0.71414), b, -fix(0.34414));
+        const blue = luma + b + b + weighed(r, 0, b, fix(1.77200) - 2 * one);
+        out[3 * x ..][0 .. 3 * lanes].* = threes(clamped8(red), clamped8(green), clamped8(blue));
+    }
+    while (x < y.len) : (x += 1) out[3 * x ..][0..3].* = rgb(y[x], cb[x], cr[x]);
+}
+
+const one: i32 = 1 << scale_bits;
+const Shorts = @Vector(lanes, i16);
+
+/// `r` and `b`, each by its weight, their sum rounded to a whole number.
+fn weighed(r: Shorts, comptime of_r: i16, b: Shorts, comptime of_b: i16) Shorts {
+    const Wide = @Vector(lanes, i32);
+    const sum = @as(Wide, r) * @as(Wide, @splat(of_r)) + @as(Wide, b) * @as(Wide, @splat(of_b)) + @as(Wide, @splat(one_half));
+    return @intCast(sum >> @splat(scale_bits));
+}
+
+fn clamped8(v: Shorts) Bytes {
+    return @intCast(@min(@max(v, @as(Shorts, @splat(0))), @as(Shorts, @splat(255))));
+}
+
+/// A byte of each in turn.
+fn threes(a: Bytes, b: Bytes, c: Bytes) [3 * lanes]u8 {
+    const joined, const last = comptime blk: {
+        var ab: [2 * lanes]i32 = undefined;
+        for (&ab, 0..) |*m, i| m.* = if (i < lanes) i else ~@as(i32, i - lanes);
+        var all: [3 * lanes]i32 = undefined;
+        for (&all, 0..) |*m, i| m.* = switch (i % 3) {
+            0 => i / 3,
+            1 => lanes + i / 3,
+            else => ~@as(i32, i / 3),
+        };
+        break :blk .{ ab, all };
+    };
+    return @shuffle(u8, @shuffle(u8, a, b, joined), c, last);
+}
+
 /// YCCK's first three to CMY: the complement of their RGB, unclamped
 /// before it as libjpeg's is.
 pub fn cmy(y: u8, cb: u8, cr: u8) [3]u8 {
@@ -178,4 +259,48 @@ test "fancy upsampling keeps a flat row flat and its edges" {
     var o2: [6]u8 = undefined;
     fancyAcross(&ramp, 3, &o2);
     try std.testing.expectEqualSlices(u8, &.{ 0, 10, 30, 50, 70, 80 }, &o2);
+}
+
+test "a row of colour is its pixels', for every pair of chroma samples" {
+    // Every Cb by every Cr, 20 pixels a row: one vector and what is left.
+    var y: [20]u8 = undefined;
+    for (0..256) |cb| for (0..256) |cr| {
+        for (&y, 0..) |*v, i| v.* = @truncate(i * 13 + cb + cr);
+        var out: [3 * 20]u8 = undefined;
+        rgbRow(&y, &@as([20]u8, @splat(@intCast(cb))), &@as([20]u8, @splat(@intCast(cr))), &out);
+        for (y, 0..) |v, x| try std.testing.expectEqual(rgb(v, @intCast(cb), @intCast(cr)), out[3 * x ..][0..3].*);
+    };
+}
+
+test "a row brought to the image's size is each sample's own sum, at every width" {
+    var prng: std.Random.DefaultPrng = .init(0x5a3);
+    var samples: [2 * 80]u8 = undefined;
+    prng.random().bytes(&samples);
+    // The brightest too, whose sums are the largest.
+    @memset(samples[20..60], 255);
+    @memset(samples[100..140], 255);
+    for (3..80) |width| for ([_]usize{ 2 * width - 1, 2 * width }) |len| {
+        var got: [160]u8 = undefined;
+        const near = samples[0..80];
+        const far = samples[80..];
+        fancyAcross(near, width, got[0..len]);
+        for (got[0..len], 0..) |g, i| {
+            const c = i / 2;
+            const beside = if (i % 2 == 0) c -| 1 else @min(c + 1, width - 1);
+            // The edges are kept, which these sums give too.
+            const sum = @as(u16, near[c]) * 3 + near[beside];
+            try std.testing.expectEqual((sum + 1 + i % 2) >> 2, g);
+        }
+        fancyBoth(near, far, width, got[0..len]);
+        for (got[0..len], 0..) |g, i| {
+            const c = i / 2;
+            const beside = if (i % 2 == 0) c -| 1 else @min(c + 1, width - 1);
+            const sum = (@as(u16, near[c]) * 3 + far[c]) * 3 + @as(u16, near[beside]) * 3 + far[beside];
+            try std.testing.expectEqual((sum + 8 - i % 2) >> 4, g);
+        }
+        for ([_]u16{ 1, 2 }) |bias| {
+            fancyDown(near, far, bias, got[0..width]);
+            for (got[0..width], near[0..width], far[0..width]) |g, n, f| try std.testing.expectEqual((@as(u16, n) * 3 + f + bias) >> 2, g);
+        }
+    };
 }

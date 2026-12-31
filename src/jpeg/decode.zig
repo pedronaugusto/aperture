@@ -1,9 +1,10 @@
 //! JPEG decoding, baseline, extended and progressive (Huffman-coded, 8-bit
 //! samples), as libjpeg-turbo decodes it by default: the header and every
-//! segment before the first scan at `init`; then every scan's coefficients
-//! (charged to the budget), the islow IDCT, fancy upsampling, and YCbCr to
-//! RGB, YCCK to CMYK, gray as gray: the component samples libjpeg-turbo
-//! gives, bit for bit. Where libjpeg-turbo only warns (corrupt data it
+//! segment before the first scan at `init`; then every scan, a block turned
+//! to samples as it is read where one scan holds the image, and kept as
+//! coefficients (charged to the budget) where several may; the islow IDCT,
+//! fancy upsampling, and YCbCr to RGB, YCCK to CMYK, gray as gray: the
+//! component samples libjpeg-turbo gives, bit for bit. Where libjpeg-turbo only warns (corrupt data it
 //! recovers from), aperture refuses.
 
 const std = @import("std");
@@ -78,9 +79,23 @@ pub const Component = struct {
     height_blocks: u32 = 0,
     blocks_w: u32 = 0,
     blocks_h: u32 = 0,
+    /// The coefficients of its stored blocks, kept while more than one scan
+    /// may add to them; none where a block is turned to samples as it is
+    /// read.
     coefs: []i16 = &.{},
+    /// Its samples, a row `blocks_w * 8` of them.
+    plane: []u8 = &.{},
     /// Progressive: the bit each coefficient is known down to (-1 none).
     coef_bits: [64]i8 = @splat(-1),
+
+    fn stride(c: *const Component) usize {
+        return @as(usize, c.blocks_w) * 8;
+    }
+
+    /// The plane from the first sample of the block at `x`, `y` on.
+    fn samplesAt(c: *const Component, x: u32, y: u32) []u8 {
+        return c.plane[@as(usize, y) * 8 * c.stride() + @as(usize, x) * 8 ..];
+    }
 };
 
 /// Private: a scan's header.
@@ -140,6 +155,11 @@ pub const Decoder = struct {
     scans: u16 = 0,
     budget: aegis.bounded.Budget(usize),
     metadata: u32 = 0,
+    /// Private: every component's plane is whole.
+    decoded: bool = false,
+    /// Private: a row of each component at the image's width, then one of
+    /// RGB.
+    lines: []u8 = &.{},
     samples_out: ?[]u8 = null,
     /// Private: what stopped `samples`, the input past where it stopped.
     failed: ?ReadError = null,
@@ -434,36 +454,55 @@ pub const Decoder = struct {
     /// later call gives the same samples, or, after an error (a cancel too),
     /// the same error.
     pub fn samples(d: *Decoder, io: Io) ReadError!Samples {
-        if (d.failed) |err| return err;
-        const data = d.samples_out orelse (d.everyScan(io) catch |err| {
+        try d.planes(io);
+        const data = d.samples_out orelse (d.allSamples(io) catch |err| {
             d.failed = err;
             return err;
         });
         return .{ .data = data, .components = d.count };
     }
 
-    /// Every scan into the coefficients, and the samples they render to.
-    fn everyScan(d: *Decoder, io: Io) ReadError![]u8 {
+    /// Every component's samples in its plane: read once, or the same error.
+    fn planes(d: *Decoder, io: Io) ReadError!void {
+        if (d.failed) |err| return err;
+        if (d.decoded) return;
+        d.everyScan(io) catch |err| {
+            d.failed = err;
+            return err;
+        };
+        d.decoded = true;
+    }
+
+    /// Every scan, and the planes its blocks make.
+    fn everyScan(d: *Decoder, io: Io) ReadError!void {
+        const across = pixel.PixelFormat.gray8.rowBytes(d.width.raw());
+        const lines = across.mul(@as(usize, d.count) + 3) catch return d.src.fail(error.TooLarge, .limit, 0);
+        try d.charge(lines.raw());
+        d.lines = try d.gpa.alloc(u8, lines.raw());
+        const first = d.pending orelse aegis.assert.never("init reads the first scan's header");
+        // A sequential scan of every component is the whole image.
+        const single = !d.progressive and first.count == d.count;
         for (d.components[0..d.count]) |*c| {
             const size = coefficientBytes(usize, c.blocks_w, c.blocks_h) catch return d.src.fail(error.TooLarge, .limit, 0);
-            try d.charge(size.raw());
             const n = size.ratio(.fromRaw(@sizeOf(i16))) catch aegis.assert.never("a coefficient is two bytes, never none");
-            c.coefs = try d.gpa.alloc(i16, n);
-            @memset(c.coefs, 0);
+            if (!single) {
+                try d.charge(size.raw());
+                c.coefs = try d.gpa.alloc(i16, n);
+                @memset(c.coefs, 0);
+            }
+            // A sample a coefficient.
+            try d.charge(n);
+            c.plane = try d.gpa.alloc(u8, n);
         }
-        var single = false;
-        var first = true;
         while (d.pending) |s| {
             d.pending = null;
-            if (!first and single) return d.src.fail(error.Invalid, .jpeg_marker, s.at);
-            if (first) single = !d.progressive and s.count == d.count;
-            first = false;
+            if (single and d.scans > 0) return d.src.fail(error.Invalid, .jpeg_marker, s.at);
             if (aegis.units.Count(Limits.Scan, u16).fromRaw(d.scans).compare(d.options.limits.scans) != .lt) return d.src.fail(error.TooLarge, .limit, s.at);
             d.scans += 1;
             try d.scan(io, s);
             try d.untilScan();
         }
-        return d.render(io);
+        if (!single) try d.render(io);
     }
 
     /// Segments after a scan, up to the next scan's header or EOI. What
@@ -581,7 +620,10 @@ pub const Decoder = struct {
     /// One block of the scan: the component `ci`'s block at `x`, `y`.
     fn block(d: *Decoder, s: Scan, bits: *huffman.Bits, state: *progressive.State, i: usize, ci: u3, x: u32, y: u32, dc_t: *const huffman.Table, ac_t: *const huffman.Table) ReadError!void {
         const c = &d.components[ci];
-        const b: *[64]i16 = c.coefs[(@as(usize, y) * c.blocks_w + x) * 64 ..][0..64];
+        const whole = c.coefs.len == 0;
+        var own: [64]i16 = undefined;
+        if (whole) own = @splat(0);
+        const b: *[64]i16 = if (whole) &own else c.coefs[(@as(usize, y) * c.blocks_w + x) * 64 ..][0..64];
         const at = d.src.offset;
         const result = if (!d.progressive)
             sequential(bits, &d.src, dc_t, ac_t, state, i, b)
@@ -596,77 +638,88 @@ pub const Decoder = struct {
             error.Truncated => error.Truncated,
             error.ReadFailed => error.ReadFailed,
         };
+        if (whole) idct.islow(b, if (c.quant) |*q| q else aegis.assert.never("a scan latches its components' tables"), c.samplesAt(x, y), c.stride());
     }
 
-    /// The IDCT of every block, each component brought to the image's size,
-    /// and the colour conversion: libjpeg-turbo's samples.
-    fn render(d: *Decoder, io: Io) ReadError![]u8 {
-        const nc: usize = d.count;
-        // A component's samples at the image's size: a byte a pixel, a row of them `line`.
-        const line = pixel.PixelFormat.gray8.rowBytes(d.width.raw());
-        const area = line.mul(d.height.raw()) catch return d.src.fail(error.TooLarge, .limit, 0);
-        var full: [4][]u8 = undefined;
-        var made: usize = 0;
-        defer for (full[0..made]) |f| d.gpa.free(f);
+    /// The IDCT of every block the scans left, into its component's plane;
+    /// the coefficients are given up as their plane is made.
+    fn render(d: *Decoder, io: Io) ReadError!void {
         const smoothed = d.smoothing();
-        for (d.components[0..d.count], 0..) |*c, ci| {
-            const stride: usize = @as(usize, c.blocks_w) * 8;
-            // Half the bytes of its coefficients, which are in memory.
-            const blocks = aegis.units.Bytes(usize).fromRaw(stride * c.blocks_h * 8);
-            try d.charge((blocks.add(area) catch return d.src.fail(error.TooLarge, .limit, 0)).raw());
-            const plane = try d.gpa.alloc(u8, blocks.raw());
-            defer d.gpa.free(plane);
-            const none: [64]u16 = @splat(0);
-            const quant = &(c.quant orelse none);
+        const none: [64]u16 = @splat(0);
+        for (d.components[0..d.count]) |*c| {
+            const quant = if (c.quant) |*q| q else &none;
             for (0..c.blocks_h) |by| for (0..c.blocks_w) |bx| {
                 if (bx == 0 and by % band_rows == 0) try io.checkCancel();
                 const b: *const [64]i16 = c.coefs[(by * c.blocks_w + bx) * 64 ..][0..64];
-                const out = plane[by * 8 * stride + bx * 8 ..];
+                const out = c.samplesAt(@intCast(bx), @intCast(by));
                 // libjpeg smooths the blocks it outputs, those coded alone.
                 if (smoothed and by < c.height_blocks and bx < c.width_blocks) {
                     var estimated = b.*;
                     smooth.estimate(&estimated, &d.around(c, @intCast(bx), @intCast(by)), quant, &c.coef_bits);
-                    idct.islow(&estimated, quant, out, stride);
-                } else idct.islow(b, quant, out, stride);
+                    idct.islow(&estimated, quant, out, c.stride());
+                } else idct.islow(b, quant, out, c.stride());
             };
-            full[ci] = try d.gpa.alloc(u8, area.raw());
-            made += 1;
-            colour.upsample(.{ .samples = plane, .stride = stride, .width = c.dw, .height = c.dh, .h = c.h, .v = c.v }, d.hmax, d.vmax, d.width.raw(), d.height.raw(), full[ci]) catch return d.src.fail(error.Unsupported, .jpeg_components, 0);
+            d.gpa.free(c.coefs);
+            c.coefs = &.{};
         }
-        const out_line = line.mul(nc) catch return d.src.fail(error.TooLarge, .limit, 0);
-        const size = area.mul(nc) catch return d.src.fail(error.TooLarge, .limit, 0);
+    }
+
+    /// The image's samples as libjpeg-turbo gives them, from the planes.
+    fn allSamples(d: *Decoder, io: Io) ReadError![]u8 {
+        const nc: usize = d.count;
+        const across = pixel.PixelFormat.gray8.rowBytes(d.width.raw()).mul(nc) catch return d.src.fail(error.TooLarge, .limit, 0);
+        const size = across.mul(d.height.raw()) catch return d.src.fail(error.TooLarge, .limit, 0);
         try d.charge(size.raw());
         const out = try d.gpa.alloc(u8, size.raw());
         errdefer d.gpa.free(out);
-        const m = d.model();
+        const kind = d.model().kind;
         for (0..d.height.raw()) |y| {
             if (y % band_rows == 0) try io.checkCancel();
-            const from = line.mul(y) catch aegis.assert.never("a row of the image starts within its planes");
-            const to = out_line.mul(y) catch aegis.assert.never("a row of the image starts within its samples");
-            // Row `y` of each component's plane, and of the samples.
-            var rows: [4][]const u8 = undefined;
-            for (full[0..nc], rows[0..nc]) |f, *r| r.* = f[from.raw()..][0..line.raw()];
-            const written = out[to.raw()..][0..out_line.raw()];
-            for (0..line.raw()) |x| {
-                const o = written[x * nc ..][0..nc];
-                switch (m.kind) {
-                    .gray => o[0] = rows[0][x],
-                    .rgb => for (0..3) |k| {
-                        o[k] = rows[k][x];
-                    },
-                    .ycbcr => o[0..3].* = colour.rgb(rows[0][x], rows[1][x], rows[2][x]),
-                    .cmyk => for (0..4) |k| {
-                        o[k] = rows[k][x];
-                    },
-                    .ycck => {
-                        o[0..3].* = colour.cmy(rows[0][x], rows[1][x], rows[2][x]);
-                        o[3] = rows[3][x];
-                    },
-                }
+            const rows = d.componentRows(y);
+            const written = out[y * across.raw() ..][0..across.raw()];
+            switch (kind) {
+                .gray => @memcpy(written, rows[0]),
+                .ycbcr => colour.rgbRow(rows[0], rows[1], rows[2], written),
+                .rgb, .cmyk => for (rows[0..nc], 0..) |r, k| {
+                    for (r, 0..) |v, x| written[x * nc + k] = v;
+                },
+                .ycck => for (rows[0], rows[1], rows[2], rows[3], 0..) |luma, cb, cr, k, x| {
+                    written[x * 4 ..][0..4].* = colour.cmy(luma, cb, cr) ++ [1]u8{k};
+                },
             }
         }
         d.samples_out = out;
         return out;
+    }
+
+    /// Row `y` of the image in each component, at the image's width: the
+    /// planes' own samples, or made in `lines`, until the next row is asked
+    /// for.
+    fn componentRows(d: *Decoder, y: usize) [4][]const u8 {
+        const w: usize = d.width.raw();
+        var rows: [4][]const u8 = undefined;
+        for (d.components[0..d.count], rows[0..d.count], 0..) |*c, *r, ci| {
+            const plane: colour.Plane = .{ .samples = c.plane, .stride = c.stride(), .width = c.dw, .height = c.dh, .h = c.h, .v = c.v };
+            r.* = colour.line(plane, d.hmax, d.vmax, y, d.lines[ci * w ..][0..w]);
+        }
+        return rows;
+    }
+
+    /// Row `y` of an image of colour as RGB, three bytes a pixel.
+    fn rgbRow(d: *Decoder, y: usize, out: []u8) void {
+        const rows = d.componentRows(y);
+        const m = d.model();
+        switch (m.kind) {
+            .gray => aegis.assert.never("a gray image has no row of colour"),
+            .ycbcr => colour.rgbRow(rows[0], rows[1], rows[2], out),
+            .rgb => for (rows[0..3], 0..) |r, k| {
+                for (r, 0..) |v, x| out[x * 3 + k] = v;
+            },
+            .cmyk, .ycck => for (rows[0], rows[1], rows[2], rows[3], 0..) |a, b, c, k, x| {
+                const cmy = if (m.kind == .ycck) colour.cmy(a, b, c) else [3]u8{ a, b, c };
+                out[x * 3 ..][0..3].* = cmykToRgb(cmy ++ [1]u8{k}, m.inverted);
+            },
+        }
     }
 
     /// Whether libjpeg smooths the image's blocks: a progressive file whose
@@ -716,7 +769,8 @@ pub const Decoder = struct {
     /// after.
     pub fn decode(d: *Decoder, io: Io, want: pixel.PixelFormat) ReadError!Image {
         if (want == .indexed8) return error.Unsupported;
-        const s = try d.samples(io);
+        try d.planes(io);
+        const w: usize = d.width.raw();
         const stride = want.rowBytes(d.width.raw());
         const size = stride.mul(d.height.raw()) catch return d.src.fail(error.TooLarge, .limit, 0);
         var held = d.budget.reserve(size.raw()) catch return d.src.fail(error.TooLarge, .limit, 0);
@@ -724,30 +778,27 @@ pub const Decoder = struct {
         const px = try d.gpa.alloc(u8, size.raw());
         errdefer d.gpa.free(px);
         var image: Image = .{ .gpa = d.gpa, .width = d.width, .height = d.height, .format = want, .stride = stride, .pixels = px };
-        const m = d.model();
-        const nc: usize = s.components;
-        // A row of the samples: `nc` bytes a pixel.
-        const line = pixel.PixelFormat.gray8.rowBytes(d.width.raw()).mul(nc) catch return d.src.fail(error.TooLarge, .limit, 0);
         for (0..d.height.raw()) |y| {
             if (y % band_rows == 0) try io.checkCancel();
             const row = image.mutable().row(y);
-            const from = line.mul(y) catch aegis.assert.never("a row of the image starts within its samples");
-            const stored = s.data[from.raw()..][0..line.raw()];
-            for (0..d.width.raw()) |x| {
-                const p = stored[x * nc ..][0..nc];
-                const c: [3]u8 = switch (nc) {
-                    1 => .{ p[0], p[0], p[0] },
-                    3 => p[0..3].*,
-                    else => cmykToRgb(p[0..4].*, m.inverted),
-                };
-                pixel.put(want, row, x, .{ pixel.widen(c[0]), pixel.widen(c[1]), pixel.widen(c[2]), 65535 });
+            if (d.count == 1) {
+                pixel.convertRow(want, row, .gray8, d.componentRows(y)[0], w, null);
+                continue;
             }
+            // RGB as asked for, or on the way to what is.
+            const colours = if (want == .rgb8) row else d.lines[d.count * w ..];
+            d.rgbRow(y, colours);
+            if (want != .rgb8) pixel.convertRow(want, row, .rgb8, colours, w, null);
         }
         return image;
     }
 
     pub fn deinit(d: *Decoder) void {
-        for (d.components[0..d.count]) |c| d.gpa.free(c.coefs);
+        for (d.components[0..d.count]) |c| {
+            d.gpa.free(c.coefs);
+            d.gpa.free(c.plane);
+        }
+        d.gpa.free(d.lines);
         if (d.samples_out) |s| d.gpa.free(s);
         d.freeMeta();
         d.* = undefined;
@@ -764,13 +815,22 @@ pub const Decoder = struct {
 /// A sequential (baseline or extended) block, as jdhuff.c decodes it: the
 /// DC difference added to the component's last DC as a C `int` adds, and
 /// the AC run-length pairs in zigzag order.
-fn sequential(bits: *huffman.Bits, src: *markers.Source, dc_t: *const huffman.Table, ac_t: *const huffman.Table, state: *progressive.State, ci: usize, block: *[64]i16) huffman.Error!void {
+fn sequential(held: *huffman.Bits, src: *markers.Source, dc_t: *const huffman.Table, ac_t: *const huffman.Table, state: *progressive.State, ci: usize, block: *[64]i16) huffman.Error!void {
+    // The block's own, so that nothing written through a pointer is thought to
+    // change them.
+    var bits = held.*;
+    defer held.* = bits;
     const s = try bits.decode(src, dc_t);
     const diff: i32 = if (s == 0) 0 else try bits.receive(src, @intCast(s));
     state.dc[ci] +%= diff;
     block[0] = @truncate(state.dc[ci]);
     var k: usize = 1;
     while (k < 64) : (k += 1) {
+        if (try bits.coefficient(src, ac_t)) |w| {
+            k += w.run;
+            block[huffman.natural[k]] = w.value;
+            continue;
+        }
         const sym = try bits.decode(src, ac_t);
         const r = sym >> 4;
         const size: u5 = @intCast(sym & 15);

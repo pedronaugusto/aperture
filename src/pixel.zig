@@ -155,9 +155,104 @@ pub inline fn convertRow(to: PixelFormat, dst: []u8, from: PixelFormat, src: []c
     if (to == from) {
         const n = width * to.bytes();
         @memcpy(dst[0..n], src[0..n]);
-    } else if (reordered(to, from)) {
-        for (0..width) |x| dst[x * 4 ..][0..4].* = swapped(src[x * 4 ..][0..4].*);
-    } else for (0..width) |x| put(to, dst, x, get(from, src, x, palette));
+    } else if (!rearranged(to, dst, from, src, width) and !looked(to, dst, from, src, width, palette)) {
+        for (0..width) |x| put(to, dst, x, get(from, src, x, palette));
+    }
+}
+
+/// `convertRow` where each byte of `to` is one of `from`'s or an opaque
+/// alpha, by vectors; false where a sample is computed.
+fn rearranged(to: PixelFormat, dst: []u8, from: PixelFormat, src: []const u8, width: usize) bool {
+    switch (to) {
+        inline else => |t| switch (from) {
+            inline else => |f| {
+                const order = comptime taken(t, f);
+                if (order) |o| rearrange(t.bytes(), f.bytes(), o[0..t.bytes()].*, dst, src, width);
+                return order != null;
+            },
+        },
+    }
+}
+
+/// `convertRow` from a palette to 8-bit colour, an entry at a time.
+fn looked(to: PixelFormat, dst: []u8, from: PixelFormat, src: []const u8, width: usize, palette: ?[]const [4]u8) bool {
+    if (from != .indexed8) return false;
+    const entries = palette orelse aegis.assert.never("an indexed image carries its palette");
+    switch (to) {
+        inline .rgb8, .rgba8, .bgra8 => |t| {
+            const n = comptime t.bytes();
+            const order = comptime (taken(t, .rgba8) orelse [4]u8{ 0, 1, 2, 3 });
+            for (src[0..width], 0..) |index, x| {
+                // As `get` reads an index past the palette.
+                const e: [4]u8 = if (index < entries.len) entries[index] else .{ 0, 0, 0, 255 };
+                inline for (dst[x * n ..][0..n], order[0..n]) |*b, k| b.* = e[k];
+            }
+            return true;
+        },
+        else => return false,
+    }
+}
+
+/// An alpha that no byte of the source holds: opaque.
+const no_alpha = 255;
+
+/// Which byte of a pixel holds red, green, blue and alpha, in the 8-bit
+/// formats that hold their samples themselves.
+fn places(f: PixelFormat) ?[4]u8 {
+    return switch (f) {
+        .gray8 => .{ 0, 0, 0, no_alpha },
+        .graya8 => .{ 0, 0, 0, 1 },
+        .rgb8 => .{ 0, 1, 2, no_alpha },
+        .rgba8, .rgba8_premultiplied => .{ 0, 1, 2, 3 },
+        .bgra8, .bgra8_premultiplied => .{ 2, 1, 0, 3 },
+        .gray16, .graya16, .rgb16, .rgba16, .indexed8 => null,
+    };
+}
+
+/// For each byte of a pixel in `to`, the byte of one in `from` it is, or
+/// `no_alpha`; null where a byte is computed: gray from colour, or a colour
+/// multiplied or divided by its alpha.
+fn taken(to: PixelFormat, from: PixelFormat) ?[4]u8 {
+    const out = places(to) orelse return null;
+    const in = places(from) orelse return null;
+    if (from.hasColour() and !to.hasColour()) return null;
+    const weighed = premultiplied(from);
+    if (weighed != premultiplied(to) and (weighed or in[3] != no_alpha)) return null;
+    var order: [4]u8 = @splat(no_alpha);
+    for (out, in) |at, sample| if (at != no_alpha) {
+        order[at] = sample;
+    };
+    return order;
+}
+
+fn premultiplied(f: PixelFormat) bool {
+    return f == .rgba8_premultiplied or f == .bgra8_premultiplied;
+}
+
+/// `width` pixels of `in` bytes to pixels of `out`, each byte the one
+/// `order` names: as many pixels at once as a vector of 16 bytes holds, then
+/// the rest one by one.
+fn rearrange(comptime out: usize, comptime in: usize, comptime order: [out]u8, dst: []u8, src: []const u8, width: usize) void {
+    // Three bytes a pixel are read, and written, as four pixels a time.
+    const at_once: usize = if (@max(out, in) <= 2) 8 else 4;
+    const read = if (in == 3) 16 else in * at_once;
+    // Pixels past those taken that a read reaches into.
+    const past = (read + in - 1) / in - at_once;
+    const mask = comptime blk: {
+        var m: [out * at_once]i32 = undefined;
+        for (&m, 0..) |*b, i| b.* = if (order[i % out] == no_alpha) ~@as(i32, 0) else @intCast(i / out * in + order[i % out]);
+        break :blk m;
+    };
+    var x: usize = 0;
+    while (x + at_once + past <= width) : (x += at_once) {
+        const v: @Vector(read, u8) = src[x * in ..][0..read].*;
+        const solid: @Vector(read, u8) = @splat(255);
+        dst[x * out ..][0 .. out * at_once].* = @shuffle(u8, v, solid, mask);
+    }
+    while (x < width) : (x += 1) {
+        const p = src[x * in ..][0..in];
+        inline for (dst[x * out ..][0..out], order) |*b, k| b.* = if (k == no_alpha) 255 else p[k];
+    }
 }
 
 /// Whether any pixel of a row in `f`, which has alpha, has some.
@@ -191,17 +286,6 @@ fn fillAlpha(f: PixelFormat, row: []u8, value: u8) void {
 /// The bytes of a pixel's alpha, its last.
 fn alphaBytes(f: PixelFormat) u4 {
     return if (f.wide()) 2 else 1;
-}
-
-/// Whether two formats differ in the order of their channels alone.
-fn reordered(a: PixelFormat, b: PixelFormat) bool {
-    return switch (a) {
-        .rgba8 => b == .bgra8,
-        .bgra8 => b == .rgba8,
-        .rgba8_premultiplied => b == .bgra8_premultiplied,
-        .bgra8_premultiplied => b == .rgba8_premultiplied,
-        else => false,
-    };
 }
 
 /// RGBA from BGRA, or BGRA from RGBA.
@@ -301,6 +385,40 @@ test "BGRA is RGBA with blue first, straight and premultiplied, by every way a r
     @memset(&out, 7);
     convertRow(.bgra8, &out, .rgb8, &.{ 1, 2, 3, 4, 5, 6 }, 1, null);
     try testing.expectEqualSlices(u8, &.{ 3, 2, 1, 255, 7, 7, 7, 7 }, &out);
+}
+
+test "a row is converted as its pixels are, one by one, whatever the formats and the width" {
+    const std = @import("std");
+    const testing = std.testing;
+    const all = std.enums.values(PixelFormat);
+    var prng: std.Random.DefaultPrng = .init(0x9e1);
+    var bytes: [40 * 8]u8 = undefined;
+    prng.random().bytes(&bytes);
+    // Short, so that some indices are past it.
+    var palette: [200][4]u8 = undefined;
+    prng.random().bytes(@ptrCast(&palette));
+    for (all) |from| for (all) |to| {
+        if (to == .indexed8 and from != .indexed8) continue;
+        for (0..40) |width| {
+            const src = bytes[0 .. width * from.bytes()];
+            var got: [40 * 8 + 1]u8 = @splat(0xA5);
+            var want: [40 * 8 + 1]u8 = @splat(0xA5);
+            convertRow(to, &got, from, src, width, &palette);
+            for (0..width) |x| {
+                // No sample is computed between these, so a colour past its
+                // alpha, which light added on is, stays.
+                if (to == from or (premultiplied(from) and premultiplied(to))) {
+                    const n = from.bytes();
+                    @memcpy(want[x * n ..][0..n], src[x * n ..][0..n]);
+                    if (to != from) std.mem.swap(u8, &want[x * n], &want[x * n + 2]);
+                } else put(to, &want, x, get(from, src, x, &palette));
+            }
+            testing.expectEqualSlices(u8, &want, &got) catch |err| {
+                std.debug.print("{t} to {t}, {d} pixels\n", .{ from, to, width });
+                return err;
+            };
+        }
+    };
 }
 
 test "premultiplying and back keeps an opaque colour and zeroes a clear one" {

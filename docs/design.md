@@ -40,9 +40,10 @@ Not there yet: AVIF, HEIC, JPEG XL and TIFF, and encoders for GIF and WebP.
 **Header first, then pixels.** Every decoder is fed by a `*std.Io.Reader` and reads the header (`info`)
 before any pixel, then gives an image, or rows (PNG) or frames into the caller's memory, so the memory
 its pixels take is known from the header before one is read. A WebP's file is read whole first, as
-libwebp reads a bitstream on past its chunk, and held to the same limit. A JPEG keeps its coefficients,
-which a progressive one refines scan by scan, and an interlaced PNG read by rows its image, in the
-native format; both are charged to the budget before they are allocated.
+libwebp reads a bitstream on past its chunk, and held to the same limit. A JPEG keeps its components'
+samples, a plane each at the component's own size, and an interlaced PNG read by rows its image, in the
+native format; a JPEG whose components come in several scans, as a progressive one's do, keeps their
+coefficients too, until the last scan is read. All of it is charged to the budget before it is allocated.
 
 **Whole or by rows.** The one-shot decode knows the whole image's size from the header, so PNG's
 inflate writes straight into a buffer of exactly the filtered rows' bytes, the buffer its own
@@ -59,8 +60,10 @@ The compositor (`Frames.zig`) is shared.
 crop copies nothing, and everything that takes a view (an encoder, `resize`, `convert`) takes a part of one. The
 rectangle is refused where it is empty or reaches past the image, as it often comes from outside.
 
-**Vectors.** PNG unfiltering and resampling use `@Vector`, which the compiler lowers to the target's
-SIMD or to scalar code; every target computes the same bytes.
+**Vectors.** PNG unfiltering, resampling, a row's change of 8-bit format, and JPEG's inverse transform, upsampling
+and colour use `@Vector`, which the compiler lowers to the target's SIMD or to scalar code; every target computes
+the same bytes. JPEG's transform runs in 32-bit lanes where a block's values are known to fit them, and in libjpeg's
+64-bit arithmetic where they may not, so a damaged or made-up block has libjpeg's samples too.
 
 | Layer | Files |
 |---|---|

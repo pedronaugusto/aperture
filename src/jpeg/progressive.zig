@@ -32,13 +32,22 @@ pub fn dcRefine(bits: *huffman.Bits, src: *markers.Source, al: u4, block: *[64]i
     if (try bits.bit(src) == 1) block[0] |= @as(i16, @bitCast(@as(u16, 1) << al));
 }
 
-pub fn acFirst(bits: *huffman.Bits, src: *markers.Source, t: *const huffman.Table, state: *State, ss: u8, se: u8, al: u4, block: *[64]i16) Error!void {
+pub fn acFirst(held: *huffman.Bits, src: *markers.Source, t: *const huffman.Table, state: *State, ss: u8, se: u8, al: u4, block: *[64]i16) Error!void {
     if (state.eobrun > 0) {
         state.eobrun -= 1;
         return;
     }
+    // The block's own, so that nothing written through a pointer is thought
+    // to change them.
+    var bits = held.*;
+    defer held.* = bits;
     var k: usize = ss;
     while (k <= se) : (k += 1) {
+        if (try bits.coefficient(src, t)) |w| {
+            k += w.run;
+            block[huffman.natural[k]] = @truncate(@as(i32, w.value) << al);
+            continue;
+        }
         const sym = try bits.decode(src, t);
         const r = sym >> 4;
         const s: u5 = @intCast(sym & 15);
