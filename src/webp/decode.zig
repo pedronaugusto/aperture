@@ -146,6 +146,7 @@ pub const Decoder = struct {
             .icc = a.demuxed.icc,
             .density = density,
             .exif = block,
+            .xmp = a.demuxed.xmp,
         };
         const c = d.still.?;
         return .{
@@ -157,6 +158,7 @@ pub const Decoder = struct {
             .icc = c.icc,
             .density = density,
             .exif = block,
+            .xmp = c.xmp,
         };
     }
 

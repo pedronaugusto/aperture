@@ -1,7 +1,7 @@
 //! PNG both ways: every colour type and bit depth, Adam7 read, palette and
-//! transparency (tRNS), 16-bit samples, every filter; the ICC profile handed
-//! on. Writing picks each row's filter and, by default, the smallest
-//! lossless colour type, with a profile and a density where they are given.
+//! transparency (tRNS), 16-bit samples, every filter; the ICC profile, EXIF, XMP
+//! and texts handed on. Writing picks each row's filter and, by default, the smallest
+//! lossless colour type, with whichever of those are given and a density.
 
 const decode_ = @import("png/decode.zig");
 const encode_ = @import("png/encode.zig");
@@ -35,6 +35,7 @@ pub const Shape = encode_.Shape;
 test {
     _ = @import("png/filter.zig");
     _ = @import("png/chunks.zig");
+    _ = @import("png/text.zig");
     _ = decode_;
     _ = encode_;
 }

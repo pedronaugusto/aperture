@@ -142,9 +142,11 @@ pub const Decoder = struct {
     quant: [4]?[64]u16 = @splat(null),
     restart: u16 = 0,
     jfif: bool = false,
-    /// Private: JFIF's density, and the first APP1 segment that holds EXIF.
+    /// Private: JFIF's density, and the first APP1 segment that holds EXIF
+    /// and the first that holds XMP.
     density: ?Info.Density = null,
     exif: ?[]u8 = null,
+    xmp: ?[]u8 = null,
     adobe: ?u8 = null,
     /// The ICC profile, once every chunk of it is read.
     icc: ?[]const u8 = null,
@@ -234,7 +236,7 @@ pub const Decoder = struct {
     }
 
     /// APP0 (JFIF) and APP14 (Adobe) as libjpeg reads them; APP1's EXIF
-    /// block, the first kept, and APP2's ICC profile within the metadata
+    /// block and XMP packet, the first of each kept, and APP2's ICC profile within the metadata
     /// limit.
     fn application(d: *Decoder, m: u8) InitError!void {
         const len = try d.src.word();
@@ -274,6 +276,9 @@ pub const Decoder = struct {
             0xE1 => if (d.exif == null and std.mem.startsWith(u8, data, exif.prefix)) {
                 // Kept, not freed here.
                 d.exif = data;
+                data = &.{};
+            } else if (d.xmp == null and std.mem.startsWith(u8, data, markers.xmp_tag)) {
+                d.xmp = data;
                 data = &.{};
             },
             0xE2 => if (keep >= 14 and std.mem.eql(u8, data[0..12], "ICC_PROFILE\x00")) try d.iccChunk(data[12], data[13], data[14..]),
@@ -420,6 +425,7 @@ pub const Decoder = struct {
             .icc = d.icc,
             .density = exif.densityBeside(d.density, tiff),
             .exif = tiff,
+            .xmp = if (d.xmp) |kept| kept[markers.xmp_tag.len..] else null,
             .orientation = if (tiff) |t| exif.orientation(t) orelse .normal else .normal,
             .colour_model = d.model(),
         };
@@ -672,11 +678,13 @@ pub const Decoder = struct {
         try d.charge(size.raw());
         const out = try d.gpa.alloc(u8, size.raw());
         errdefer d.gpa.free(out);
+        var left = out;
         const kind = d.model().kind;
         for (0..d.height.raw()) |y| {
             if (y % band_rows == 0) try io.checkCancel();
             const rows = d.componentRows(y);
-            const written = out[y * across.raw() ..][0..across.raw()];
+            const written = left[0..across.raw()];
+            left = left[across.raw()..];
             switch (kind) {
                 .gray => @memcpy(written, rows[0]),
                 .ycbcr => colour.rgbRow(rows[0], rows[1], rows[2], written),
@@ -696,7 +704,7 @@ pub const Decoder = struct {
     /// planes' own samples, or made in `lines`, until the next row is asked
     /// for.
     fn componentRows(d: *Decoder, y: usize) [4][]const u8 {
-        const w: usize = d.width.raw();
+        const w = d.width.widen(usize);
         var rows: [4][]const u8 = undefined;
         for (d.components[0..d.count], rows[0..d.count], 0..) |*c, *r, ci| {
             const plane: colour.Plane = .{ .samples = c.plane, .stride = c.stride(), .width = c.dw, .height = c.dh, .h = c.h, .v = c.v };
@@ -770,7 +778,7 @@ pub const Decoder = struct {
     pub fn decode(d: *Decoder, io: Io, want: pixel.PixelFormat) ReadError!Image {
         if (want == .indexed8) return error.Unsupported;
         try d.planes(io);
-        const w: usize = d.width.raw();
+        const w = d.width.widen(usize);
         const stride = want.rowBytes(d.width.raw());
         const size = stride.mul(d.height.raw()) catch return d.src.fail(error.TooLarge, .limit, 0);
         var held = d.budget.reserve(size.raw()) catch return d.src.fail(error.TooLarge, .limit, 0);
@@ -809,6 +817,8 @@ pub const Decoder = struct {
         d.icc = null;
         if (d.exif) |kept| d.gpa.free(kept);
         d.exif = null;
+        if (d.xmp) |kept| d.gpa.free(kept);
+        d.xmp = null;
     }
 };
 

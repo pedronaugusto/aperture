@@ -23,6 +23,7 @@ const Allocator = std.mem.Allocator;
 const pixel = @import("../pixel.zig");
 const Image = @import("../Image.zig");
 const Info = @import("../Info.zig");
+const exif = @import("../exif.zig");
 const icc = @import("../icc.zig");
 const markers = @import("markers.zig");
 const fdct = @import("fdct.zig");
@@ -49,6 +50,13 @@ pub const Options = struct {
     /// inch or the centimetre as given, and one to the metre to whichever of
     /// the two holds it whole, else to the nearest whole one to the inch.
     density: ?Info.Density = null,
+    /// The EXIF block, as `Info.exif` gives a file's (APP1), at most 65527
+    /// bytes. What it says of the orientation holds for the pixels written:
+    /// where they were turned, `aperture.setOrientation` makes it `.normal`.
+    exif: ?[]const u8 = null,
+    /// The XMP packet, as `Info.xmp` gives a file's (APP1), at most 65504
+    /// bytes.
+    xmp: ?[]const u8 = null,
 };
 
 pub const Error = error{
@@ -65,6 +73,11 @@ pub const Error = error{
     /// `density` comes to no pixel to the unit, or to more than the 65535
     /// JFIF's field holds.
     UnsupportedDensity,
+    /// `exif` does not start as an EXIF block does, or is longer than a
+    /// segment holds.
+    UnsupportedExif,
+    /// `xmp` is longer than a segment holds.
+    UnsupportedXmp,
 };
 
 /// JFIF's three fields of density.
@@ -108,7 +121,18 @@ const Density = struct {
 const icc_tag = "ICC_PROFILE\x00";
 /// The most of a profile a segment holds: 65535 bytes, less its length, the
 /// tag and the two numbers.
-const icc_part = 65535 - 2 - icc_tag.len - 2;
+const icc_part = max_segment - icc_tag.len - 2;
+
+/// The most a segment holds: 65535 bytes, less its length.
+const max_segment = 65535 - 2;
+
+/// An APP1 segment of `data`, no longer than one holds, after its `tag`.
+fn writeApp1(writer: *Io.Writer, tag: []const u8, data: []const u8) error{WriteFailed}!void {
+    try writer.writeAll(&.{ 0xff, 0xe1 });
+    try writer.writeInt(u16, @intCast(2 + tag.len + data.len), .big);
+    try writer.writeAll(tag);
+    try writer.writeAll(data);
+}
 
 /// The profile in as many APP2 segments as it takes.
 fn writeProfile(writer: *Io.Writer, profile: []const u8) error{WriteFailed}!void {
@@ -149,6 +173,10 @@ pub fn encode(gpa: Allocator, writer: *Io.Writer, image: Image.View, options: Op
     if (options.icc) |profile| {
         if (!icc.suits(profile, image.format) or profile.len > 255 * icc_part) return error.UnsupportedProfile;
     }
+    if (options.exif) |tiff| {
+        if (!exif.suits(tiff) or tiff.len > max_segment - exif.prefix.len) return error.UnsupportedExif;
+    }
+    if (options.xmp) |packet| if (packet.len > max_segment - markers.xmp_tag.len) return error.UnsupportedXmp;
     const gray = !image.format.hasColour();
     const halved = !gray and options.subsampling == .@"4:2:0";
     var all = [3]Component{
@@ -188,6 +216,8 @@ pub fn encode(gpa: Allocator, writer: *Io.Writer, image: Image.View, options: Op
     try writer.writeInt(u16, density.x, .big);
     try writer.writeInt(u16, density.y, .big);
     try writer.writeAll(&.{ 0, 0 });
+    if (options.exif) |tiff| try writeApp1(writer, exif.prefix, tiff);
+    if (options.xmp) |packet| try writeApp1(writer, markers.xmp_tag, packet);
     if (options.icc) |profile| try writeProfile(writer, profile);
     // DQT, each table once, in zigzag order.
     for (comps, 0..) |c, ci| {

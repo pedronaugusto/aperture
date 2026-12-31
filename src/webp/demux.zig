@@ -44,10 +44,12 @@ pub const Animation = struct {
     /// without one.
     background: u32 = 0xffffffff,
     frames: []Frame = &.{},
-    /// The first ICCP chunk's profile and EXIF chunk's block, where VP8X's
+    /// The first ICCP chunk's profile, EXIF chunk's block and XMP chunk's
+    /// packet, where VP8X's
     /// flags say the file has them.
     icc: ?[]const u8 = null,
     exif: ?[]const u8 = null,
+    xmp: ?[]const u8 = null,
 
     pub fn deinit(a: *Animation, gpa: Allocator) void {
         gpa.free(a.frames);
@@ -58,7 +60,6 @@ pub const Animation = struct {
 const max_image_area: u64 = 1 << 32;
 /// VP8X's flags libwebp defines: ICC, alpha, EXIF, XMP and animation.
 const valid_flags: u8 = 0x3e;
-const flag_exif: u8 = 0x08;
 
 /// `file`'s animation (`header` its VP8X chunk, read by `container.parse`),
 /// its frames' list charged to `budget`, at most `max_frames` of them.
@@ -139,7 +140,8 @@ const Parser = struct {
             } else {
                 const payload = p.file[p.at..][0..c.size];
                 if (eql(c.tag, "ICCP") and flags & container.flag_icc != 0 and p.animation.icc == null) p.animation.icc = payload;
-                if (eql(c.tag, "EXIF") and flags & flag_exif != 0 and p.animation.exif == null) p.animation.exif = exif.unwrapped(payload);
+                if (eql(c.tag, "EXIF") and flags & container.flag_exif != 0 and p.animation.exif == null) p.animation.exif = exif.unwrapped(payload);
+                if (eql(c.tag, "XMP ") and flags & container.flag_xmp != 0 and p.animation.xmp == null) p.animation.xmp = payload;
                 p.at += c.padded;
             }
             if (p.at == p.file.len) return;

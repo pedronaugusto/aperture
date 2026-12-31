@@ -18,6 +18,9 @@ pub const dnl = 0xDC;
 pub const com = 0xFE;
 pub const tem = 0x01;
 
+/// What an APP1 segment holds before an XMP packet (XMP's part 3, 1.1.3).
+pub const xmp_tag = "http://ns.adobe.com/xap/1.0/\x00";
+
 /// The most pixels along a side, read or written: libjpeg's
 /// JPEG_MAX_DIMENSION, under the 65535 a frame header can say.
 pub const max_side = 65500;
@@ -140,7 +143,7 @@ test "entropy-coded bytes read at once are those read one by one, and none past 
             continue;
         }
         var want: u64 = 0;
-        for (file[start..][0..n]) |b| want = want << 8 | b;
+        for (file[start..][0..n]) |b| want = (want << 8) | b;
         try testing.expectEqual(want, s.entropyBytes(@intCast(n)).?);
         try testing.expectEqual(@as(u64, n), s.offset);
         try testing.expectEqualSlices(u8, file[start + n ..], in.buffered());

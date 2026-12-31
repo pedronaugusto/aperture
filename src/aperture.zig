@@ -1,8 +1,8 @@
 //! aperture: image codecs. Decoders read from a `std.Io.Reader`, the
 //! header before any pixel, and charge every allocation and every unit of
 //! work to `Limits` before spending it. PNG, JPEG and GIF both ways, WebP
-//! decoding, and the plain formats both ways; each a namespace lazy
-//! analysis drops when unused.
+//! decoded and written without loss, and the plain formats both ways; each a
+//! namespace lazy analysis drops when unused.
 
 const std = @import("std");
 const Io = std.Io;
@@ -15,6 +15,8 @@ pub const Format = Info.Format;
 pub const Orientation = Info.Orientation;
 /// The pixels to an inch, a centimetre or a metre, or the shape of one.
 pub const Density = Info.Density;
+/// A text beside a PNG's pixels, under a keyword.
+pub const Text = Info.Text;
 pub const Limits = @import("Limits.zig");
 pub const Image = @import("Image.zig");
 pub const View = Image.View;
@@ -33,7 +35,7 @@ pub const png = @import("png.zig");
 pub const gif = @import("gif.zig");
 /// JPEG, both ways.
 pub const jpeg = @import("jpeg.zig");
-/// WebP, decoded.
+/// WebP, decoded, and written without loss.
 pub const webp = @import("webp.zig");
 /// BMP, both ways.
 pub const bmp = @import("bmp.zig");
@@ -152,6 +154,11 @@ pub const orient = orient_.orient;
 /// Whether an orientation swaps width and height.
 pub const transposes = orient_.transposes;
 
+const exif_ = @import("exif.zig");
+/// Sets the orientation an EXIF block names, in place: to `.normal` before it is
+/// written beside pixels `orient` turned. False where it names none.
+pub const setOrientation = exif_.setOrientation;
+
 test {
     _ = pixel_;
     _ = png;
@@ -172,7 +179,7 @@ test {
     _ = Frames;
     _ = convert_;
     _ = orient_;
-    _ = @import("exif.zig");
+    _ = exif_;
     _ = @import("icc.zig");
     _ = @import("extent.zig");
 }

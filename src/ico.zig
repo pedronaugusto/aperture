@@ -367,6 +367,6 @@ fn writePicture(gpa: Allocator, writer: *Io.Writer, image: Image.View) error{Out
     png.encode(gpa, writer, rgba.view(), .{ .reduce = false }) catch |err| return switch (err) {
         // The writer is memory, which fails for want of it alone.
         error.OutOfMemory, error.WriteFailed => error.OutOfMemory,
-        error.UnsupportedProfile, error.UnsupportedDensity => aegis.assert.never("a picture is written with neither"),
+        error.UnsupportedProfile, error.UnsupportedDensity, error.UnsupportedExif, error.UnsupportedXmp, error.UnsupportedText => aegis.assert.never("a picture is written with none of them"),
     };
 }

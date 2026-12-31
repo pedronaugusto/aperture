@@ -1,7 +1,7 @@
 //! The RIFF container of a WebP as libwebp 1.6.0's ParseHeadersInternal
 //! (WebPGetFeatures, WebPDecode) reads it: a VP8X chunk and the chunks
-//! after it up to the image's, then an EXIF chunk after the image's, where
-//! the container's order puts it; a bare VP8 or VP8L bitstream without RIFF;
+//! after it up to the image's, then an EXIF and an XMP chunk after the image's,
+//! where the container's order puts them; a bare VP8 or VP8L bitstream without RIFF;
 //! an `ALPH` chunk before a bare VP8 one (an animation frame's chunks, as
 //! WebPAnimDecoder hands them to WebPDecode). An animation stops at its
 //! VP8X chunk, as WebPGetFeatures stops there; its frames are the
@@ -26,9 +26,12 @@ pub const max_payload: u32 = std.math.maxInt(u32) - 8 - 1;
 pub const flag_animation = 0x02;
 pub const flag_icc = 0x20;
 pub const flag_alpha = 0x10;
+pub const flag_exif = 0x08;
+pub const flag_xmp = 0x04;
 
 /// A still image's container: its bitstream, the chunks before it, and the
-/// block of its first EXIF chunk, before the image or after.
+/// block of its first EXIF chunk and packet of its first XMP one, before the
+/// image or after.
 pub const Container = struct {
     /// The image's bitstream: from its first byte to the end of the data.
     bitstream: []const u8,
@@ -43,6 +46,7 @@ pub const Container = struct {
     alpha: ?[]const u8 = null,
     icc: ?[]const u8 = null,
     exif: ?[]const u8 = null,
+    xmp: ?[]const u8 = null,
 };
 
 /// An animation's VP8X chunk: its canvas, its flags, and where the chunks
@@ -137,6 +141,7 @@ pub fn parse(data: []const u8, base: u64, diagnostic: ?*Diagnostic) Error!Header
             if (std.mem.eql(u8, tag, "ALPH")) c.alpha = payload;
             if (std.mem.eql(u8, tag, "ICCP") and flags & flag_icc != 0) c.icc = payload;
             if (std.mem.eql(u8, tag, "EXIF") and exif_block == null) exif_block = payload;
+            if (std.mem.eql(u8, tag, "XMP ") and c.xmp == null) c.xmp = payload;
             at += @intCast(disk);
         }
     }
@@ -169,25 +174,26 @@ pub fn parse(data: []const u8, base: u64, diagnostic: ?*Diagnostic) Error!Header
         c.height = h.height;
     }
     if (vp8x and (canvas[0] != c.width or canvas[1] != c.height)) return o.fail(error.Invalid, .webp_chunk, 0);
-    if (vp8x and exif_block == null) {
+    if (vp8x) {
         // The image's chunk, padded, lies within the RIFF chunk (`total`).
-        const after = at + @as(usize, @intCast(chunk_size + (chunk_size & 1)));
-        exif_block = exifIn(file[after .. @as(usize, riff) + 8]);
+        const after = file[at + @as(usize, @intCast(chunk_size + (chunk_size & 1))) .. @as(usize, riff) + 8];
+        if (exif_block == null) exif_block = firstIn(after, "EXIF");
+        if (c.xmp == null) c.xmp = firstIn(after, "XMP ");
     }
     if (exif_block) |payload| c.exif = exif.unwrapped(payload);
     return .{ .still = c };
 }
 
-/// The payload of the first EXIF chunk of `chunks`, those after the image's.
+/// The payload of the first chunk `tag` of `chunks`, those after the image's.
 /// libwebp reads none of them, so nothing here is refused: a chunk that runs
 /// past them ends them.
-fn exifIn(chunks: []const u8) ?[]const u8 {
+fn firstIn(chunks: []const u8, tag: *const [4]u8) ?[]const u8 {
     var rest = chunks;
     while (rest.len >= 8) {
         const size = std.mem.readInt(u32, rest[4..8], .little);
         if (size > rest.len - 8) return null;
         const payload = rest[8..][0..size];
-        if (std.mem.eql(u8, rest[0..4], "EXIF")) return payload;
+        if (std.mem.eql(u8, rest[0..4], tag)) return payload;
         rest = rest[@min(rest.len, 8 + @as(usize, size) + (size & 1))..];
     }
     return null;

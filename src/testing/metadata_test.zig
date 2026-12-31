@@ -230,3 +230,323 @@ test "an EXIF block of any bytes says something or nothing" {
         }
     }.run, .{ .cases = 1000, .seed = 0xe41f });
 }
+
+/// An EXIF block of a directory with one entry, the orientation (6), and
+/// bytes after it that no tag names, `len` in all.
+fn exifOf(gpa: std.mem.Allocator, len: usize) ![]u8 {
+    const b = try gpa.alloc(u8, len);
+    for (b, 0..) |*c, i| c.* = @truncate(i ^ (i >> 8));
+    b[0..26].* = "MM\x00\x2a\x00\x00\x00\x08\x00\x01\x01\x12\x00\x03\x00\x00\x00\x01\x00\x06\x00\x00\x00\x00\x00\x00".*;
+    return b;
+}
+
+const packet = "<?xpacket begin='\u{FEFF}' id='W5M0MpCehiHzreSzNTczkc9d'?><x:xmpmeta xmlns:x='adobe:ns:meta/'/><?xpacket end='w'?>";
+
+/// What `Decoder.info` says of `file` before a pixel is read.
+fn withInfo(comptime format: type, file: []const u8, context: anytype, comptime check: fn (@TypeOf(context), aperture.Info) anyerror!void) !void {
+    var r: std.Io.Reader = .fixed(file);
+    var d: format.Decoder = try .init(testing.allocator, &r, .{});
+    defer d.deinit();
+    try check(context, d.info());
+    var image = try d.decode(testing.io, .rgb8);
+    image.deinit();
+}
+
+const Beside = struct {
+    exif: ?[]const u8,
+    xmp: ?[]const u8,
+
+    fn check(want: Beside, info: aperture.Info) anyerror!void {
+        try testing.expectEqualDeep(want.exif, info.exif);
+        try testing.expectEqualDeep(want.xmp, info.xmp);
+        try testing.expectEqual(if (want.exif == null) aperture.Orientation.normal else .rotate_90, info.orientation);
+        try testing.expect(!info.text_dropped);
+    }
+};
+
+test "EXIF and XMP are read back as they were written, alone and together, from each format" {
+    for ([_]usize{ 26, 27, 65527 }) |len| {
+        const block = try exifOf(testing.allocator, len);
+        defer testing.allocator.free(block);
+        const image = colours(.rgb8, &rgb);
+        for ([_]Beside{ .{ .exif = null, .xmp = null }, .{ .exif = block, .xmp = null }, .{ .exif = null, .xmp = packet }, .{ .exif = block, .xmp = packet } }) |want| {
+            var file: std.Io.Writer.Allocating = .init(testing.allocator);
+            defer file.deinit();
+            try aperture.png.encode(testing.allocator, &file.writer, image, .{ .exif = want.exif, .xmp = want.xmp });
+            try withInfo(aperture.png, file.written(), want, Beside.check);
+
+            file.clearRetainingCapacity();
+            var e: aperture.png.Encoder = try .init(testing.allocator, &file.writer, .{ .width = image.width, .height = image.height, .format = .rgb8 }, .{ .exif = want.exif, .xmp = want.xmp });
+            defer e.deinit();
+            try e.writeRows(image.pixels, image.stride);
+            const written = try e.finish();
+            try testing.expectEqual(@as(u64, file.written().len), written.raw());
+            try withInfo(aperture.png, file.written(), want, Beside.check);
+
+            file.clearRetainingCapacity();
+            try aperture.jpeg.encode(testing.allocator, &file.writer, image, .{ .exif = want.exif, .xmp = want.xmp, .density = density(72, 72, .inch) });
+            try withInfo(aperture.jpeg, file.written(), want, Beside.check);
+
+            file.clearRetainingCapacity();
+            try aperture.webp.encode(testing.allocator, &file.writer, image, .{ .exif = want.exif, .xmp = want.xmp });
+            try withInfo(aperture.webp, file.written(), want, Beside.check);
+        }
+    }
+}
+
+test "EXIF or XMP a format cannot hold is refused before a byte is written" {
+    var file: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer file.deinit();
+    const gpa = testing.allocator;
+    const image = colours(.rgb8, &rgb);
+    const long = try exifOf(gpa, 65528);
+    defer gpa.free(long);
+    try testing.expectError(error.UnsupportedExif, aperture.jpeg.encode(gpa, &file.writer, image, .{ .exif = long }));
+    // JPEG's prefix, which `Info.exif` never has, and no block at all.
+    for ([_][]const u8{ "", "Exif\x00\x00MM\x00\x2a\x00\x00\x00\x08\x00\x00", long[0..9] }) |bad| {
+        try testing.expectError(error.UnsupportedExif, aperture.png.encode(gpa, &file.writer, image, .{ .exif = bad }));
+        try testing.expectError(error.UnsupportedExif, aperture.jpeg.encode(gpa, &file.writer, image, .{ .exif = bad }));
+        try testing.expectError(error.UnsupportedExif, aperture.webp.encode(gpa, &file.writer, image, .{ .exif = bad }));
+    }
+    try testing.expectError(error.UnsupportedXmp, aperture.jpeg.encode(gpa, &file.writer, image, .{ .xmp = long[0..65505] }));
+    for ([_][]const u8{ "\xff\xfe", "a\x00" }) |bad| try testing.expectError(error.UnsupportedXmp, aperture.png.encode(gpa, &file.writer, image, .{ .xmp = bad }));
+    for ([_]aperture.Text{
+        .{ .keyword = "", .text = "" },
+        .{ .keyword = "\u{20AC}", .text = "" },
+        .{ .keyword = "XML:com.adobe.xmp", .text = packet },
+        .{ .keyword = "a", .text = "\x00" },
+        .{ .keyword = "a", .text = "", .language = "e n" },
+    }) |bad| try testing.expectError(error.UnsupportedText, aperture.png.encode(gpa, &file.writer, image, .{ .text = &.{ .{ .keyword = "ok", .text = "ok" }, bad } }));
+    try testing.expectEqual(@as(usize, 0), file.written().len);
+    // The most a segment holds is written.
+    try aperture.jpeg.encode(gpa, &file.writer, image, .{ .exif = long[0..65527], .xmp = long[0..65504] });
+}
+
+const long_text: [3000]u8 = @splat('x');
+const long_wide: [1500][2]u8 = @splat("\u{3b1}".*);
+
+const texts = [_]aperture.Text{
+    .{ .keyword = "Title", .text = "Two by two" },
+    .{ .keyword = "Título", .text = "à la carte\n\xc2\xa0" },
+    .{ .keyword = "Title", .text = "" },
+    .{ .keyword = "Author", .text = "Дмитрий" },
+    .{ .keyword = "Comment", .text = "Zwei", .language = "de-CH", .translated = "Bemerkung \u{2713}" },
+    .{ .keyword = "Long", .text = &long_text },
+    .{ .keyword = "Long", .text = @ptrCast(&long_wide), .language = "el" },
+};
+
+fn expectTexts(want: []const aperture.Text, info: aperture.Info) anyerror!void {
+    try testing.expectEqual(want.len, info.text.len);
+    for (want, info.text) |w, got| {
+        try testing.expectEqualStrings(w.keyword, got.keyword);
+        try testing.expectEqualStrings(w.text, got.text);
+        try testing.expectEqualStrings(w.language, got.language);
+        try testing.expectEqualStrings(w.translated, got.translated);
+    }
+    try testing.expect(!info.text_dropped and info.xmp == null);
+}
+
+test "a PNG's texts are read back in their order, each in the plainest chunk that holds it" {
+    var file: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer file.deinit();
+    try aperture.png.encode(testing.allocator, &file.writer, colours(.rgb8, &rgb), .{ .text = &texts });
+    try withInfo(aperture.png, file.written(), @as([]const aperture.Text, &texts), expectTexts);
+    var at: usize = 33;
+    for ([_]*const [4]u8{ "tEXt", "tEXt", "tEXt", "iTXt", "iTXt", "zTXt", "iTXt" }) |name| {
+        try testing.expectEqualStrings(name, file.written()[at + 4 ..][0..4]);
+        at += 12 + std.mem.readInt(u32, file.written()[at..][0..4], .big);
+    }
+    // Six thousand bytes of text that repeat take few.
+    try testing.expect(at < 600);
+}
+
+/// The chunks of `name` in `file` moved to before its IEND, as some writers
+/// place them.
+fn movedLast(gpa: std.mem.Allocator, file: []const u8, name: *const [4]u8) ![]u8 {
+    const out = try gpa.alloc(u8, file.len);
+    errdefer gpa.free(out);
+    @memcpy(out[0..8], file[0..8]);
+    var n: usize = 8;
+    for ([_]bool{ false, true }) |last| {
+        var at: usize = 8;
+        while (at < file.len) {
+            const len = 12 + std.mem.readInt(u32, file[at..][0..4], .big);
+            const chunk = file[at..][0..len];
+            at += len;
+            const moved = std.mem.eql(u8, chunk[4..8], name) or std.mem.eql(u8, chunk[4..8], "IEND");
+            if (moved != last) continue;
+            @memcpy(out[n..][0..len], chunk);
+            n += len;
+        }
+    }
+    return out;
+}
+
+test "what a PNG has after its pixels is read by readRest, the pixels read or not" {
+    const gpa = testing.allocator;
+    const block = try exifOf(gpa, 40);
+    defer gpa.free(block);
+    var file: std.Io.Writer.Allocating = .init(gpa);
+    defer file.deinit();
+    const image = colours(.rgb8, &rgb);
+    try aperture.png.encode(gpa, &file.writer, image, .{ .text = texts[0..3], .exif = block });
+    const text_last = try movedLast(gpa, file.written(), "tEXt");
+    defer gpa.free(text_last);
+    const both_last = try movedLast(gpa, text_last, "eXIf");
+    defer gpa.free(both_last);
+
+    const How = enum { decode, some_rows, all_rows, frame, no_pixels };
+    for (std.enums.values(How)) |how| {
+        var r: std.Io.Reader = .fixed(both_last);
+        var d: aperture.png.Decoder = try .init(gpa, &r, .{});
+        defer d.deinit();
+        try testing.expect(d.info().exif == null and d.info().text.len == 0);
+        var rows: [12]u8 = undefined;
+        switch (how) {
+            .decode => {
+                var got = try d.decode(testing.io, .rgb8);
+                got.deinit();
+            },
+            .some_rows, .all_rows => {
+                const n: usize = if (how == .some_rows) 1 else 2;
+                try testing.expectEqual(@as(u32, @intCast(n)), try d.readRows(testing.io, rows[0 .. n * 6], .fromRaw(6), .rgb8));
+            },
+            .frame => try testing.expect(try d.nextFrame(testing.io, .{ .width = image.width, .height = image.height, .format = .rgb8, .stride = .fromRaw(6), .pixels = &rows }) != null),
+            .no_pixels => {},
+        }
+        // A bare call has nothing left to read.
+        try d.readRest(testing.io);
+        try d.readRest(testing.io);
+        try expectTexts(texts[0..3], d.info());
+        try testing.expectEqualSlices(u8, block, d.info().exif.?);
+        try testing.expectEqual(aperture.Orientation.rotate_90, d.info().orientation);
+        // The pixels are past: refused, or no more of them.
+        switch (how) {
+            .no_pixels, .decode => try testing.expectError(error.Truncated, d.decode(testing.io, .rgb8)),
+            .some_rows, .all_rows => try testing.expectEqual(@as(u32, 0), try d.readRows(testing.io, &rows, .fromRaw(6), .rgb8)),
+            .frame => {},
+        }
+    }
+}
+
+test "a text that is damaged or passes a limit is left out, and the image is read" {
+    const gpa = testing.allocator;
+    var file: std.Io.Writer.Allocating = .init(gpa);
+    defer file.deinit();
+    try aperture.png.encode(gpa, &file.writer, colours(.rgb8, &rgb), .{ .text = &texts });
+    // Of the seven, by the bytes they may take: a keyword, a text and 64 to
+    // each, the long ones inflated.
+    const each = @sizeOf(aperture.Text);
+    for ([_]struct { most: u32, kept: usize, first: []const u8 = "Two by two" }{
+        .{ .most = 0, .kept = 0 },
+        .{ .most = each + 4, .kept = 0 },
+        // The first is a byte too long, and the third, a keyword alone, fits.
+        .{ .most = each + 14, .kept = 1, .first = "" },
+        .{ .most = each + 15, .kept = 1 },
+        .{ .most = 1 << 20, .kept = 7 },
+    }) |case| {
+        var r: std.Io.Reader = .fixed(file.written());
+        var d: aperture.png.Decoder = try .init(gpa, &r, .{ .limits = .{ .metadata = .fromRaw(case.most) } });
+        defer d.deinit();
+        try testing.expectEqual(case.kept, d.info().text.len);
+        try testing.expectEqual(case.kept < 7, d.info().text_dropped);
+        if (case.kept > 0) try testing.expectEqualStrings(case.first, d.info().text[0].text);
+        var got = try d.decode(testing.io, .rgb8);
+        got.deinit();
+    }
+
+    // Each compressed text's first byte of data changed, its CRC made again.
+    const damaged = try gpa.dupe(u8, file.written());
+    defer gpa.free(damaged);
+    const at = std.mem.find(u8, damaged, "zTXt").?;
+    damaged[at + 4 + "Long\x00\x00".len] ^= 0xff;
+    const len = std.mem.readInt(u32, damaged[at - 4 ..][0..4], .big);
+    std.mem.writeInt(u32, damaged[at + 4 + len ..][0..4], std.hash.Crc32.hash(damaged[at..][0 .. 4 + len]), .big);
+    var r: std.Io.Reader = .fixed(damaged);
+    var d: aperture.png.Decoder = try .init(gpa, &r, .{});
+    defer d.deinit();
+    try testing.expectEqual(@as(usize, 6), d.info().text.len);
+    try testing.expect(d.info().text_dropped);
+    var got = try d.decode(testing.io, .rgb8);
+    got.deinit();
+}
+
+test "EXIF, XMP and texts give their memory back when it runs out, read or written" {
+    const block = try exifOf(testing.allocator, 200);
+    defer testing.allocator.free(block);
+    try testing.checkAllAllocationFailures(testing.allocator, writeAndRead, .{block});
+}
+
+fn writeAndRead(gpa: std.mem.Allocator, block: []const u8) !void {
+    // The writer allocates from elsewhere: its failures are WriteFailed.
+    var file: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer file.deinit();
+    try aperture.png.encode(gpa, &file.writer, colours(.rgb8, &rgb), .{ .exif = block, .xmp = packet, .text = &texts });
+    var r: std.Io.Reader = .fixed(file.written());
+    var d: aperture.png.Decoder = try .init(gpa, &r, .{});
+    defer d.deinit();
+    try d.readRest(testing.io);
+    // Memory that runs out is OutOfMemory, never a text left out.
+    try testing.expect(!d.info().text_dropped and d.info().text.len == texts.len and d.info().xmp != null);
+}
+
+/// A text chunk of any data, its CRC right, before a PNG's pixels or after
+/// them: the image is read, and the text kept is UTF-8 within the limit.
+fn anyTextChunk(_: void, case: *shakedown.Case) !void {
+    const s = case.source;
+    const gen = shakedown.gen;
+    const gpa = case.gpa;
+    var file: std.Io.Writer.Allocating = .init(gpa);
+    try aperture.png.encode(gpa, &file.writer, colours(.rgb8, &rgb), .{ .text = &.{.{ .keyword = "Long", .text = &long_text }} });
+    const zlib = zlib: {
+        const at = std.mem.find(u8, file.written(), "zTXt").?;
+        break :zlib file.written()[at + 4 + "Long\x00\x00".len ..][0 .. std.mem.readInt(u32, file.written()[at - 4 ..][0..4], .big) - "Long\x00\x00".len];
+    };
+    var without: std.Io.Writer.Allocating = .init(gpa);
+    try aperture.png.encode(gpa, &without.writer, colours(.rgb8, &rgb), .{});
+    const bare = without.written();
+
+    var out: std.ArrayList(u8) = .empty;
+    const after = gen.boolean(s);
+    // Before IDAT, or before IEND, whose chunk is the last 12 bytes.
+    const at = if (after) bare.len - 12 else std.mem.find(u8, bare, "IDAT").? - 4;
+    try out.appendSlice(gpa, bare[0..at]);
+    for (0..gen.intRange(s, usize, 1, 6)) |_| {
+        const start = out.items.len;
+        try out.appendSlice(gpa, &@as([4]u8, @splat(0)));
+        const names = [_][]const u8{ "tEXt", "zTXt", "iTXt" };
+        try out.appendSlice(gpa, names[gen.intRange(s, usize, 0, names.len - 1)]);
+        const heads = [_][]const u8{ "K\x00", "K\x00\x00", "K\x00\x00\x00\x00\x00", "K\x00\x01\x00en\x00k\x00", "XML:com.adobe.xmp\x00\x00\x00\x00\x00", "" };
+        try out.appendSlice(gpa, heads[gen.intRange(s, usize, 0, heads.len - 1)]);
+        if (gen.boolean(s)) try out.appendSlice(gpa, zlib) else try out.appendSlice(gpa, try gen.string(s, gpa, .{ .kind = .bytes, .max_len = 90, .average = 30 }));
+        for (0..gen.intRange(s, usize, 0, 2)) |_| {
+            if (out.items.len > start + 8) out.items[gen.intRange(s, usize, start + 8, out.items.len - 1)] ^= gen.int(s, u8);
+        }
+        std.mem.writeInt(u32, out.items[start..][0..4], @intCast(out.items.len - start - 8), .big);
+        var crc: [4]u8 = undefined;
+        std.mem.writeInt(u32, &crc, std.hash.Crc32.hash(out.items[start + 4 ..]), .big);
+        try out.appendSlice(gpa, &crc);
+    }
+    try out.appendSlice(gpa, bare[at..]);
+
+    const most = gen.intRange(s, u32, 0, 8000);
+    var r: std.Io.Reader = .fixed(out.items);
+    var d: aperture.png.Decoder = try .init(testing.allocator, &r, .{ .limits = .{ .metadata = .fromRaw(most) } });
+    defer d.deinit();
+    var image = try d.decode(testing.io, .rgb8);
+    defer image.deinit();
+    try testing.expectEqualSlices(u8, &rgb, image.pixels);
+    try d.readRest(testing.io);
+    var kept: usize = if (d.info().xmp) |x| x.len else 0;
+    for (d.info().text) |t| {
+        for ([_][]const u8{ t.keyword, t.text, t.language, t.translated }) |part| {
+            try testing.expect(std.unicode.utf8ValidateSlice(part));
+            kept += part.len;
+        }
+    }
+    try testing.expect(kept <= most);
+}
+
+test "fuzz: a text chunk of any data costs a PNG no pixel" {
+    try shakedown.check(testing.allocator, {}, anyTextChunk, .{ .cases = 1500, .seed = 0x7e87 });
+}

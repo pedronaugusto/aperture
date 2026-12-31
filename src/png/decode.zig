@@ -11,6 +11,7 @@ const aegis = @import("aegis");
 const warp = @import("warp");
 const chunks = @import("chunks.zig");
 const filter = @import("filter.zig");
+const text = @import("text.zig");
 const pixel = @import("../pixel.zig");
 const Image = @import("../Image.zig");
 const Info = @import("../Info.zig");
@@ -135,6 +136,15 @@ pub const Decoder = struct {
     /// Private: the first eXIf chunk's block, and what the chunks beside it
     /// say of the samples and of their density.
     exif: ?[]u8 = null,
+    xmp: ?[]u8 = null,
+    /// Private: the texts kept, each in a block of its own, and whether one was
+    /// left out; the bytes of
+    /// `Limits.metadata` they and the XMP packet took, those inflated for one
+    /// left out among them.
+    texts: std.ArrayList(Info.Text) = .empty,
+    text_blocks: std.ArrayList([]u8) = .empty,
+    text_dropped: bool = false,
+    text_spent: usize = 0,
     colour: Info.Colour = .{},
     density: ?Info.Density = null,
     /// Private: the first IDAT's header, read at `init`, and where it starts.
@@ -156,6 +166,8 @@ pub const Decoder = struct {
     next_seq: u32 = 0,
     default_read: bool = false,
     ended: bool = false,
+    /// Private: every chunk of the file is read.
+    rest_read: bool = false,
     /// Private: whether `readRows` has begun, and what stopped a call in
     /// the pixel data, the input past where it stopped.
     rows_begun: bool = false,
@@ -208,6 +220,8 @@ pub const Decoder = struct {
                 try d.readProfile(c);
             } else if (chunks.is(c.type, "eXIf")) {
                 try d.readExif(c);
+            } else if (text.is(c.type)) {
+                try d.readText(c);
             } else if (chunks.is(c.type, "acTL")) {
                 if (c.len != 8 or d.anim != null) return d.chunk.fail(error.Invalid, .png_chunk_length, d.chunk.chunkStart());
                 var b: [8]u8 = undefined;
@@ -243,6 +257,148 @@ pub const Decoder = struct {
         try d.chunk.data(block);
         try d.chunk.end();
         d.exif = block;
+    }
+
+    /// A text, or an XMP packet, kept for `info`: the image does not wait on
+    /// one, so what is damaged or passes a limit is left out, and said so.
+    fn readText(d: *Decoder, c: chunks.Header) (chunks.Error || Allocator.Error)!void {
+        const before = d.budget;
+        // What it is read and inflated through is freed on return; what is
+        // kept is charged by `keepText`.
+        const spare = d.metadataMost() - d.text_spent;
+        const fits = c.len <= spare and if (d.budget.consume(c.len)) |_| true else |_| false;
+        if (!fits) {
+            d.text_dropped = true;
+            return d.chunk.end();
+        }
+        const raw = try d.gpa.alloc(u8, c.len);
+        defer d.gpa.free(raw);
+        try d.chunk.data(raw);
+        try d.chunk.end();
+        const kept = d.decodeText(c.type, raw) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.TooLarge, error.Invalid, error.Corrupt => null,
+        };
+        d.budget = before;
+        const t = kept orelse {
+            d.text_dropped = true;
+            return;
+        };
+        defer d.gpa.free(t.inflated);
+        if (!try d.keepText(t)) d.text_dropped = true;
+    }
+
+    const Unkept = struct { stored: text.Stored, inflated: []u8 };
+
+    /// The text of a chunk's data, inflated where it is compressed; null
+    /// where it is not as PNG has it.
+    fn decodeText(d: *Decoder, t: chunks.Type, raw: []const u8) InflateError!?Unkept {
+        var stored = text.parse(t, raw) orelse return null;
+        if (!stored.compressed) return .{ .stored = stored, .inflated = &.{} };
+        const inflated = try d.inflateMeta(stored.text, d.metadataMost() - d.text_spent, &d.text_spent);
+        stored.text = inflated;
+        return .{ .stored = stored, .inflated = inflated };
+    }
+
+    /// Whether `t` was kept, as UTF-8 in memory of its own.
+    fn keepText(d: *Decoder, t: Unkept) Allocator.Error!bool {
+        const s = t.stored;
+        if (s.utf8 and !std.unicode.utf8ValidateSlice(s.text)) return false;
+        const is_xmp = s.utf8 and std.mem.eql(u8, s.keyword, text.xmp_keyword);
+        // PNG allows one packet, and any after the first is read past.
+        if (is_xmp and d.xmp != null) return true;
+        const keyword_len = if (is_xmp) 0 else text.utf8Len(s.keyword);
+        const text_len = if (s.utf8) s.text.len else text.utf8Len(s.text);
+        const len = keyword_len + s.language.len + s.translated.len + text_len;
+        // An entry costs its place in the list too, however short it is.
+        const cost = len + @sizeOf(Info.Text);
+        // What was inflated is counted already.
+        if (cost -| t.inflated.len > d.metadataMost() - d.text_spent) return false;
+        // The lists grow to twice what they hold.
+        d.budget.consume(cost + 2 * (@sizeOf(Info.Text) + @sizeOf([]u8))) catch return false;
+        d.text_spent += cost -| t.inflated.len;
+        if (is_xmp) {
+            d.xmp = try d.gpa.dupe(u8, s.text);
+            return true;
+        }
+        try d.texts.ensureUnusedCapacity(d.gpa, 1);
+        try d.text_blocks.ensureUnusedCapacity(d.gpa, 1);
+        const block = try d.gpa.alloc(u8, len);
+        const language = block[keyword_len..][0..s.language.len];
+        const translated = block[keyword_len + language.len ..][0..s.translated.len];
+        const body = block[len - text_len ..];
+        text.toUtf8(s.keyword, block[0..keyword_len]);
+        @memcpy(language, s.language);
+        @memcpy(translated, s.translated);
+        if (s.utf8) @memcpy(body, s.text) else text.toUtf8(s.text, body);
+        d.text_blocks.appendAssumeCapacity(block);
+        d.texts.appendAssumeCapacity(.{ .keyword = block[0..keyword_len], .language = language, .translated = translated, .text = body });
+        return true;
+    }
+
+    /// `Limits.metadata`, in bytes.
+    fn metadataMost(d: *const Decoder) usize {
+        return d.options.limits.metadata.convert(usize).raw();
+    }
+
+    /// Reads what follows the pixels, to the file's end: texts, an XMP packet
+    /// and an EXIF block stored there, which `info` then has too, as some
+    /// writers put them last. After the pixels, or without them: those not read
+    /// yet are read past, and a later call for them is refused. Once a chunk
+    /// and once per MiB of one, `io` is checked for a cancel. What the image
+    /// does not need refuses nothing here but a chunk cut short or damaged.
+    pub fn readRest(d: *Decoder, io: Io) ReadError!void {
+        if (d.failed) |err| return err;
+        if (d.rest_read) return;
+        d.toRest(io) catch |err| return d.stop(err);
+        d.rest_read = true;
+        d.ended = true;
+    }
+
+    fn toRest(d: *Decoder, io: Io) ReadError!void {
+        if (!d.default_read) {
+            d.default_read = true;
+            try d.skipChunk(io);
+        } else if (d.rows) |*s| {
+            if (!s.input_done) try d.skipChunk(io);
+            s.deinit(d.gpa);
+            d.rows = null;
+            d.rows_left = 0;
+        }
+        while (try d.nextChunk()) |c| {
+            if (chunks.is(c.type, "IEND")) return d.chunk.end();
+            if (!try d.readAfter(c)) try d.skipChunk(io);
+        }
+    }
+
+    /// The rest of the current chunk, read past.
+    fn skipChunk(d: *Decoder, io: Io) ReadError!void {
+        var buf: [4096]u8 = undefined;
+        while (true) {
+            try io.checkCancel();
+            for (0..band_bytes / buf.len) |_| {
+                if (d.chunk.left == 0) return d.chunk.end();
+                try d.chunk.data(buf[0..@min(buf.len, d.chunk.left)]);
+            }
+        }
+    }
+
+    /// Whether `c`, a chunk after the first pixel data, is one `info` tells
+    /// of, and then read: a text, or the first EXIF block where the limits
+    /// hold it.
+    fn readAfter(d: *Decoder, c: chunks.Header) (chunks.Error || Allocator.Error)!bool {
+        if (text.is(c.type)) {
+            try d.readText(c);
+            return true;
+        }
+        if (!chunks.is(c.type, "eXIf") or d.exif != null or c.len > d.metadataMost()) return false;
+        d.budget.consume(c.len) catch return false;
+        const block = try d.gpa.alloc(u8, c.len);
+        errdefer d.gpa.free(block);
+        try d.chunk.data(block);
+        try d.chunk.end();
+        d.exif = block;
+        return true;
     }
 
     /// A chunk no pixel depends on: what it says of the samples (cICP, sRGB,
@@ -370,44 +526,69 @@ pub const Decoder = struct {
         try d.chunk.end();
         const name_end = std.mem.findScalar(u8, raw[0..@min(raw.len, 80)], 0) orelse return d.chunk.fail(error.Invalid, .png_chunk_length, d.chunk.chunkStart());
         if (name_end == 0 or name_end + 2 > raw.len or raw[name_end + 1] != 0) return d.chunk.fail(error.Invalid, .png_chunk_length, d.chunk.chunkStart());
+        var inflated_len: usize = 0;
+        d.icc = d.inflateMeta(raw[name_end + 2 ..], budget.convert(usize).raw(), &inflated_len) catch |err| return switch (err) {
+            error.OutOfMemory => error.OutOfMemory,
+            error.TooLarge => d.chunk.fail(error.TooLarge, .limit, d.chunk.chunkStart()),
+            error.Invalid => d.chunk.fail(error.Invalid, .pixel_data, d.chunk.chunkStart()),
+            error.Corrupt => d.chunk.fail(error.Corrupt, .pixel_data, d.chunk.chunkStart()),
+        };
+    }
+
+    const InflateError = error{ OutOfMemory, TooLarge, Invalid, Corrupt };
+
+    /// `data`, one zlib stream, inflated a piece at a time to `most` bytes at
+    /// the most, else `TooLarge`; the bytes inflated are added to `spent`, for a
+    /// stream refused too.
+    fn inflateMeta(d: *Decoder, data: []const u8, most: usize, spent: *usize) InflateError![]u8 {
         const options: warp.Inflate.Options = .{ .accept = .zlib };
-        var held = d.budget.reserve(options.windowLen()) catch return d.chunk.fail(error.TooLarge, .limit, d.chunk.chunkStart());
+        var held = d.budget.reserve(options.windowLen()) catch return error.TooLarge;
         defer held.release();
         const window = try d.gpa.alloc(u8, options.windowLen());
         defer d.gpa.free(window);
         var inflate = warp.Inflate.init(window, options) catch aegis.assert.never("a window of the options' length, which are valid");
-        const most = budget.convert(usize);
-        var profile: std.ArrayList(u8) = .empty;
-        errdefer profile.deinit(d.gpa);
-        var in: []const u8 = raw[name_end + 2 ..];
+        var out: std.ArrayList(u8) = .empty;
+        errdefer out.deinit(d.gpa);
+        var in = data;
         while (true) {
-            // Room for four times the compressed profile, doubled as it fills,
-            // to a byte past the metadata limit, which a longer one takes.
-            if (profile.items.len == profile.capacity) {
-                const room = @min(@max(4096, 4 *| raw.len, 2 *| profile.capacity), most.raw() +| 1);
-                try d.charge(room);
-                try profile.ensureTotalCapacityPrecise(d.gpa, room);
+            // Room for four times the compressed bytes, doubled as it fills,
+            // to a byte past the most, which a longer stream takes.
+            if (out.items.len == out.capacity) {
+                const room = @min(@max(4096, 4 *| data.len, 2 *| out.capacity), most +| 1);
+                d.budget.consume(room) catch return error.TooLarge;
+                try out.ensureTotalCapacityPrecise(d.gpa, room);
             }
-            const step = inflate.decode(in, profile.unusedCapacitySlice()) catch |err| return d.inflateFailed(err, d.chunk.chunkStart());
+            const step = inflate.decode(in, out.unusedCapacitySlice()) catch |err| return switch (err) {
+                error.ChecksumMismatch => error.Corrupt,
+                error.InvalidStream, error.DictionaryMismatch => error.Invalid,
+            };
             in = in[step.in_len..];
-            profile.items.len += step.out_len;
-            if (aegis.units.Bytes(usize).fromRaw(profile.items.len).compare(most) == .gt) return d.chunk.fail(error.TooLarge, .limit, d.chunk.chunkStart());
+            out.items.len += step.out_len;
+            // A byte past the most is not counted, so `spent` stays within it.
+            spent.* += @min(step.out_len, most - (out.items.len - step.out_len));
+            if (out.items.len > most) return error.TooLarge;
             switch (step.status) {
-                .done => break,
-                .need_input => return d.chunk.fail(error.Invalid, .pixel_data, d.chunk.chunkStart()),
+                .done => return out.toOwnedSlice(d.gpa),
+                .need_input => return error.Invalid,
                 .output_full, .block_end, .member_end => {},
             }
         }
-        d.icc = try profile.toOwnedSlice(d.gpa);
     }
 
     fn freeMeta(d: *Decoder) void {
         if (d.palette) |p| d.gpa.free(p);
         if (d.icc) |p| d.gpa.free(p);
         if (d.exif) |p| d.gpa.free(p);
+        if (d.xmp) |p| d.gpa.free(p);
+        for (d.text_blocks.items) |b| d.gpa.free(b);
+        d.text_blocks.deinit(d.gpa);
+        d.text_blocks = .empty;
+        d.texts.deinit(d.gpa);
+        d.texts = .empty;
         d.palette = null;
         d.icc = null;
         d.exif = null;
+        d.xmp = null;
     }
 
     pub fn info(d: *const Decoder) Info {
@@ -420,6 +601,9 @@ pub const Decoder = struct {
             .colour = d.colour,
             .density = exif.densityBeside(d.density, d.exif),
             .exif = d.exif,
+            .xmp = d.xmp,
+            .text = d.texts.items,
+            .text_dropped = d.text_dropped,
             .orientation = if (d.exif) |block| exif.orientation(block) orelse .normal else .normal,
             .frames = if (d.anim) |a| a.frames else null,
             .loops = if (d.anim) |a| a.plays else null,
@@ -842,11 +1026,13 @@ pub const Decoder = struct {
                 // The input ends without IEND: cut, if frames are owed.
                 if (d.frame_index < anim.frames) return d.chunk.fail(error.Truncated, .truncated, d.chunk.offset);
                 d.ended = true;
+                d.rest_read = true;
                 return null;
             };
             if (chunks.is(c.type, "IEND")) {
                 try d.chunk.end();
                 d.ended = true;
+                d.rest_read = true;
                 return null;
             } else if (chunks.is(c.type, "fcTL")) {
                 at = d.chunk.chunkStart();
@@ -857,7 +1043,7 @@ pub const Decoder = struct {
                 return d.chunk.fail(error.Invalid, .png_chunk_order, d.chunk.chunkStart());
             } else if (chunks.critical(c.type)) {
                 return d.chunk.fail(error.Unsupported, .png_unknown_critical, d.chunk.chunkStart());
-            } else try d.chunk.end();
+            } else if (!try d.readAfter(c)) try d.chunk.end();
         };
         if (d.frame_index >= anim.frames) return d.chunk.fail(error.Invalid, .png_frame, at);
         const frames = &d.frames.?;

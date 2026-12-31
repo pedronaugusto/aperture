@@ -72,6 +72,23 @@ pub fn orientation(block: []const u8) ?Info.Orientation {
     return @fromBackingInt(@intCast(v - 1));
 }
 
+/// Sets the orientation `block` names to `to`, in place: `.normal` for pixels
+/// that were turned as it said (`orient`), before both are written. False where
+/// it names none, which every reader takes as `.normal`.
+pub fn setOrientation(block: []u8, to: Info.Orientation) bool {
+    const d = Directory.of(block) orelse return false;
+    const v = d.value(0x0112, .short) orelse return false;
+    const at = @intFromPtr(v) - @intFromPtr(block.ptr);
+    std.mem.writeInt(u16, block[at..][0..2], @as(u16, @backingInt(to)) + 1, d.endian);
+    return true;
+}
+
+/// Whether `block` starts as an EXIF block does: TIFF's header, with a first
+/// directory in it.
+pub fn suits(block: []const u8) bool {
+    return Directory.of(block) != null;
+}
+
 /// The density the block names, its counts to the nearest whole one. Without
 /// a unit it is to the inch, as EXIF has it.
 fn density(block: []const u8) ?Info.Density {
@@ -111,6 +128,27 @@ test "orientation from either byte order; malformed blocks say nothing" {
     var far = le;
     far[4] = 200;
     try testing.expectEqual(@as(?Info.Orientation, null), orientation(&far));
+}
+
+test "an orientation is set in place, where there is one" {
+    const testing = std.testing;
+    for ([_][22]u8{
+        .{ 'I', 'I', 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0 },
+        .{ 'M', 'M', 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0 },
+    }) |given| {
+        var block = given;
+        try testing.expect(suits(&block));
+        for (std.enums.values(Info.Orientation)) |to| {
+            try testing.expect(setOrientation(&block, to));
+            try testing.expectEqual(@as(?Info.Orientation, to), orientation(&block));
+        }
+        // The value's two bytes alone changed.
+        try testing.expectEqualSlices(u8, given[0..18], block[0..18]);
+        try testing.expectEqualSlices(u8, given[20..], block[20..]);
+        block[if (block[0] == 'I') 10 else 11] = 0x13;
+        try testing.expect(!setOrientation(&block, .normal));
+        try testing.expect(!setOrientation(block[0..12], .normal) and !suits(block[0..12]));
+    }
 }
 
 test "a density is a rational to each side, and gives way to a format's own length" {

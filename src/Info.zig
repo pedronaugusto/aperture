@@ -121,6 +121,19 @@ pub const Colour = struct {
     pub const Primaries = struct { white: [2]u32, red: [2]u32, green: [2]u32, blue: [2]u32 };
 };
 
+/// A text a file carries beside its pixels, under a keyword: UTF-8, whatever
+/// the file has it in. PNG names some keywords (Title, Author, Description,
+/// Copyright, Creation Time, Software, Comment) and lets a program have its
+/// own.
+pub const Text = struct {
+    keyword: []const u8,
+    text: []const u8,
+    /// The text's language as BCP 47 tags it, and the keyword in it, where
+    /// the file says them.
+    language: []const u8 = "",
+    translated: []const u8 = "",
+};
+
 format: Format,
 width: Image.Dimension,
 height: Image.Dimension,
@@ -148,6 +161,16 @@ density: ?Density = null,
 /// `orientation` is read from it, and `density` where the format's own field
 /// names no length.
 exif: ?[]const u8 = null,
+/// The XMP packet, borrowed from the decoder, as the file has it (JPEG, PNG,
+/// WebP). Of a JPEG's whose packet goes on in segments of extended XMP, the
+/// first.
+xmp: ?[]const u8 = null,
+/// A PNG's texts in the file's order, borrowed from the decoder; those after
+/// the pixels once `png.Decoder.readRest` has read them.
+text: []const Text = &.{},
+/// A text or an XMP packet was left out: past `Limits.metadata` or `memory`, or
+/// not as PNG has it.
+text_dropped: bool = false,
 
 test "a density in another unit is the nearest whole count" {
     const testing = std.testing;

@@ -3,7 +3,7 @@
 //! the rows compressed by warp as one zlib stream across IDAT chunks of at
 //! most 1 MiB (row by row, 64 KiB). A whole image takes the smallest colour
 //! type its pixels allow without loss (with `reduce`), rows their format's.
-//! A profile and a density are written where they are given.
+//! A profile, a density, EXIF, XMP and texts are written where they are given.
 
 const std = @import("std");
 const Io = std.Io;
@@ -12,9 +12,11 @@ const aegis = @import("aegis");
 const warp = @import("warp");
 const chunks = @import("chunks.zig");
 const filter = @import("filter.zig");
+const text = @import("text.zig");
 const pixel = @import("../pixel.zig");
 const Image = @import("../Image.zig");
 const Info = @import("../Info.zig");
+const exif = @import("../exif.zig");
 const icc = @import("../icc.zig");
 const decode = @import("decode.zig");
 
@@ -41,6 +43,14 @@ pub const Options = struct {
     /// The pixels to a length, to the nearest whole one to the metre, or the
     /// shape of one (pHYs).
     density: ?Info.Density = null,
+    /// The EXIF block, as `Info.exif` gives a file's (eXIf). What it says of the
+    /// orientation holds for the pixels written: where they were turned,
+    /// `aperture.setOrientation` makes it `.normal`.
+    exif: ?[]const u8 = null,
+    /// The XMP packet, as `Info.xmp` gives a file's (iTXt): UTF-8.
+    xmp: ?[]const u8 = null,
+    /// Texts, as `Info.text` gives a file's (tEXt, zTXt and iTXt).
+    text: []const Info.Text = &.{},
 };
 
 /// What writing a row can fail with.
@@ -53,6 +63,16 @@ pub const Error = RowsError || error{
     /// `density` comes to no pixel to the metre, or to more than PNG's field
     /// holds.
     UnsupportedDensity,
+    /// `exif` does not start as an EXIF block does, or is longer than a chunk
+    /// holds.
+    UnsupportedExif,
+    /// `xmp` is not UTF-8, has a zero byte, or is longer than a chunk holds.
+    UnsupportedXmp,
+    /// One of `text` is not as PNG has it: a keyword of 1 to 79 printable
+    /// characters of Latin-1 without a space at an end or two together, which
+    /// is not XMP's; a language of letters, digits and hyphens; UTF-8 without a
+    /// zero byte. Or it is longer than a chunk holds.
+    UnsupportedText,
 };
 
 /// Private: what a PNG holds, its colour type and depth, and for a
@@ -153,66 +173,119 @@ fn colourOf(colour: bool, alpha: bool) decode.Colour {
     return if (colour) (if (alpha) .rgba else .rgb) else (if (alpha) .gray_alpha else .gray);
 }
 
-/// The chunks that say what the samples are and how many go to a metre, made
-/// before a byte is written, so that what they refuse leaves no part of a file.
+/// The chunks beside the pixels, whole, made before a byte is written, so that
+/// what they refuse leaves no part of a file. They stand after IHDR and before
+/// PLTE, where PNG lets each of them.
 const Described = struct {
-    /// iCCP's data: a name, the compression (0), and the profile as a zlib
-    /// stream.
-    iccp: ?[]u8 = null,
-    /// pHYs's: a count each way, and 1 for the metre or 0 for no unit.
-    phys: ?[9]u8 = null,
+    bytes: Io.Writer.Allocating,
 
-    const name = "ICC profile\x00\x00";
+    const profile_name = "ICC profile\x00\x00";
 
     fn init(gpa: Allocator, format: pixel.PixelFormat, options: Options) Error!Described {
-        var d: Described = .{};
+        var d: Described = .{ .bytes = .init(gpa) };
+        errdefer d.bytes.deinit();
+        d.make(gpa, format, options) catch |err| return switch (err) {
+            // `bytes` fails to write where it has no memory.
+            error.WriteFailed => error.OutOfMemory,
+            else => |e| e,
+        };
+        return d;
+    }
+
+    fn make(d: *Described, gpa: Allocator, format: pixel.PixelFormat, options: Options) Error!void {
+        const w = &d.bytes.writer;
+        if (options.icc) |profile| {
+            if (!icc.suits(profile, format)) return error.UnsupportedProfile;
+            const data = try deflated(gpa, profile_name, profile) orelse return error.UnsupportedProfile;
+            defer gpa.free(data);
+            try writeChunk(w, "iCCP", data);
+        }
         if (options.density) |given| {
             const density = if (given.unit == .aspect) given else given.in(.metre) orelse return error.UnsupportedDensity;
             var b: [9]u8 = undefined;
             std.mem.writeInt(u32, b[0..4], density.x.raw(), .big);
             std.mem.writeInt(u32, b[4..8], density.y.raw(), .big);
             b[8] = if (density.unit == .aspect) 0 else 1;
-            d.phys = b;
+            try writeChunk(w, "pHYs", &b);
         }
-        if (options.icc) |profile| {
-            if (!icc.suits(profile, format)) return error.UnsupportedProfile;
-            const room = std.math.add(usize, name.len, warp.Compressor.bound(profile.len, .{})) catch return error.UnsupportedProfile;
-            if (room > chunks.max_len) return error.UnsupportedProfile;
-            var z = try warp.Compressor.init(gpa, .{ .level = 9, .max_input = .fromRaw(profile.len) });
-            defer z.deinit();
-            const data = try gpa.alloc(u8, room);
-            errdefer gpa.free(data);
-            @memcpy(data[0..name.len], name);
-            const n = z.compress(profile, data[name.len..], .{}) catch aegis.assert.never("a stream fits its bound");
-            d.iccp = try gpa.realloc(data, name.len + n);
+        if (options.exif) |block| {
+            if (!exif.suits(block) or block.len > chunks.max_len) return error.UnsupportedExif;
+            try writeChunk(w, "eXIf", block);
         }
-        return d;
+        if (options.xmp) |packet| {
+            // Never compressed, so that a program that knows no PNG finds it.
+            const head = text.xmp_keyword ++ "\x00\x00\x00\x00\x00";
+            if (!text.isText(packet) or packet.len > chunks.max_len - head.len) return error.UnsupportedXmp;
+            const data = try std.mem.concat(gpa, u8, &.{ head, packet });
+            defer gpa.free(data);
+            try writeChunk(w, "iTXt", data);
+        }
+        for (options.text) |t| try writeText(gpa, w, t);
     }
 
-    fn deinit(d: *Described, gpa: Allocator) void {
-        if (d.iccp) |data| gpa.free(data);
+    /// `t` as the plainest chunk that holds it: tEXt where Latin-1 does, else
+    /// iTXt; compressed where that makes a long one shorter.
+    fn writeText(gpa: Allocator, w: *Io.Writer, t: Info.Text) Error!void {
+        if (!text.writable(t)) return error.UnsupportedText;
+        var held: [2 * text.max_keyword]u8 = undefined;
+        const keyword = text.keywordOf(t.keyword, &held) orelse aegis.assert.never("a text that is writable has a keyword");
+        const latin = try gpa.alloc(u8, t.text.len);
+        defer gpa.free(latin);
+        const plain: ?[]const u8 = if (t.language.len == 0 and t.translated.len == 0) text.toLatin(t.text, latin) else null;
+        const body = plain orelse t.text;
+
+        const head = if (plain != null)
+            try std.mem.concat(gpa, u8, &.{ keyword, "\x00\x00" })
+        else
+            try std.mem.concat(gpa, u8, &.{ keyword, "\x00\x01\x00", t.language, "\x00", t.translated, "\x00" });
+        defer gpa.free(head);
+        const packed_ = if (body.len < worth_packing) null else try deflated(gpa, head, body);
+        defer if (packed_) |data| gpa.free(data);
+        // The head less its method, which tEXt has none of.
+        const open = if (plain != null) head[0 .. keyword.len + 1] else head;
+        if (packed_) |data| if (data.len < open.len + body.len) {
+            return if (plain != null) writeChunk(w, "zTXt", data) else writeChunk(w, "iTXt", data);
+        };
+        if (plain == null) head[keyword.len + 1] = 0;
+        if (body.len > chunks.max_len - open.len) return error.UnsupportedText;
+        const data = try std.mem.concat(gpa, u8, &.{ open, body });
+        defer gpa.free(data);
+        return if (plain != null) writeChunk(w, "tEXt", data) else writeChunk(w, "iTXt", data);
     }
 
-    /// After IHDR and before PLTE, where PNG lets both stand: the bytes
-    /// written.
-    fn write(d: *const Described, writer: *Io.Writer) error{WriteFailed}!u64 {
-        var n: u64 = 0;
-        if (d.iccp) |data| {
-            try writeChunk(writer, "iCCP", data);
-            n += 12 + data.len;
-        }
-        if (d.phys) |data| {
-            try writeChunk(writer, "pHYs", &data);
-            n += 12 + data.len;
-        }
-        return n;
+    /// A text shorter than this is written as it is: PNG asks that of texts
+    /// under 1024 bytes.
+    const worth_packing = 1024;
+
+    /// `head`, then `data` as one zlib stream; null where a chunk may not hold
+    /// it.
+    fn deflated(gpa: Allocator, head: []const u8, data: []const u8) Allocator.Error!?[]u8 {
+        const room = std.math.add(usize, head.len, warp.Compressor.bound(data.len, .{})) catch return null;
+        if (room > chunks.max_len) return null;
+        var z = try warp.Compressor.init(gpa, .{ .level = 9, .max_input = .fromRaw(data.len) });
+        defer z.deinit();
+        const out = try gpa.alloc(u8, room);
+        errdefer gpa.free(out);
+        @memcpy(out[0..head.len], head);
+        const n = z.compress(data, out[head.len..], .{}) catch aegis.assert.never("a stream fits its bound");
+        return try gpa.realloc(out, head.len + n);
+    }
+
+    fn deinit(d: *Described) void {
+        d.bytes.deinit();
+    }
+
+    /// The bytes written.
+    fn write(d: *Described, writer: *Io.Writer) error{WriteFailed}!u64 {
+        try writer.writeAll(d.bytes.written());
+        return d.bytes.written().len;
     }
 };
 
 /// Write `image` as a PNG.
 pub fn encode(gpa: Allocator, writer: *Io.Writer, image: Image.View, options: Options) Error!void {
     var described: Described = try .init(gpa, image.format, options);
-    defer described.deinit(gpa);
+    defer described.deinit();
     var palette: std.ArrayList([4]u8) = .empty;
     defer palette.deinit(gpa);
     var t = try targetOf(gpa, image, options.reduce, options.icc != null, &palette);
@@ -346,7 +419,7 @@ pub const Encoder = struct {
     /// and tRNS for a palette.
     pub fn init(gpa: Allocator, writer: *Io.Writer, shape: Shape, options: Options) Error!Encoder {
         var described: Described = try .init(gpa, shape.format, options);
-        defer described.deinit(gpa);
+        defer described.deinit();
         var none: std.ArrayList([4]u8) = .empty;
         const probe: Image.View = .{ .width = shape.width, .height = shape.height, .format = shape.format, .stride = shape.format.rowBytes(shape.width.raw()), .pixels = &.{}, .palette = shape.palette };
         const t = try targetOf(gpa, probe, false, options.icc != null, &none);
@@ -391,7 +464,7 @@ pub const Encoder = struct {
         e.written += 12 + data.len;
     }
 
-    fn writeHeader(e: *Encoder, described: *const Described) RowsError!void {
+    fn writeHeader(e: *Encoder, described: *Described) RowsError!void {
         var ihdr: [13]u8 = undefined;
         std.mem.writeInt(u32, ihdr[0..4], e.shape.width.raw(), .big);
         std.mem.writeInt(u32, ihdr[4..8], e.shape.height.raw(), .big);
