@@ -1,7 +1,7 @@
 # Design
 
-aperture is image codecs for Zig: PNG (with APNG), JPEG, GIF and WebP decoding, PNG and JPEG encoding, BMP, TGA,
-QOI, PNM and ICO both ways, pixel conversion, scaling and palette quantization. This describes the
+aperture is image codecs for Zig: PNG, JPEG, GIF, BMP, TGA, QOI, PNM and ICO both ways, WebP decoding and lossless
+encoding, APNG decoding, pixel conversion, scaling and palette quantization. This describes the
 implementation in this repository; change it with the code.
 
 ## Scope
@@ -14,11 +14,14 @@ In:
 - **JPEG** decoding: baseline, extended and progressive; gray, YCbCr, RGB, CMYK and YCCK; every
   subsampling; restart intervals. Encoding: gray, 4:4:4 and 4:2:0 at any quality, with the standard
   Huffman tables, optimized ones or progressive scans.
-- **GIF** decoding: every frame composited with its disposal and transparency, delays, the loop count.
-- **WebP** decoding: lossy (VP8) with its alpha (`ALPH`), lossless (VP8L), animations composited.
+- **GIF** both ways: every frame composited with its disposal and transparency, delays, the loop count; a still
+  image or an animation written.
+- **WebP** decoding: lossy (VP8) with its alpha (`ALPH`), lossless (VP8L), animations composited. Encoding: a still
+  image, lossless.
 - **BMP, TGA, QOI, PNM and ICO** both ways: what each holds is under "The plain formats".
-- **What a file says beside its pixels:** its ICC profile, its colour space, its density and its EXIF block,
-  handed on; the profile and the density written into a PNG or a JPEG, the density into a BMP.
+- **What a file says beside its pixels:** its ICC profile, its colour space, its density, its EXIF block, its XMP
+  packet and a PNG's texts, handed on; the profile, EXIF and XMP written into a PNG, a JPEG or a WebP, the density
+  into the first two and a BMP, texts into a PNG.
 - **Pixels:** a view of a rectangle of an image, conversion between pixel formats (BGRA, premultiplied alpha,
   sRGB and linear transfer, 16 and 8 bits, compositing over a background), EXIF orientation applied on request,
   separable resampling (nearest, box, triangle, Catmull-Rom, Mitchell, Lanczos-3, optionally in linear light),
@@ -28,12 +31,11 @@ Out, by decision:
 
 - Colour management (applying ICC profiles, `gAMA`, `cHRM`, `cICP`): a colour engine's job. aperture
   hands on what the file says and assumes sRGB.
-- EXIF's other tags, XMP and text chunks: of an EXIF block aperture reads what changes how its pixels are
-  shown, the orientation and the density, and hands on the bytes. It writes no EXIF: a block copied beside
-  pixels already turned would turn them twice, and one copied after a crop or a scale would name the old size.
+- What EXIF's other tags and an XMP packet mean: of an EXIF block aperture reads what changes how its pixels are
+  shown, the orientation and the density, sets the first (`setOrientation`), and hands on the bytes.
 - Drawing and GPU paths: the caller's.
 
-Not there yet: AVIF, HEIC, JPEG XL and TIFF, and encoders for GIF and WebP.
+Not there yet: AVIF, HEIC, JPEG XL and TIFF, and writing WebP with loss or animated.
 
 ## Architecture
 
@@ -105,6 +107,35 @@ longer than the format holds. A PNG written with an RGB profile keeps a colour t
 is gray, as PNG has it. A density that rounds to none in the format's unit, or passes its field, is
 `UnsupportedDensity`.
 
+**XMP and texts.** `xmp` is the packet of a JPEG, a PNG or a WebP as the file has it; of a JPEG's that goes on in
+extended segments, the first. `text` is a PNG's texts (tEXt, zTXt, iTXt), every one in UTF-8. Both are bounded, and
+where a text is damaged or passes a limit it is left out and `text_dropped` says so: a picture is not refused over its
+caption. What is inflated for one left out counts too, so a file cannot make many small chunks cost much. Some writers
+put texts, or EXIF, after a PNG's pixels, where `info` cannot have them yet: `png.Decoder.readRest` reads on to the
+file's end, whether the pixels were read or not.
+
+**EXIF written** is the caller's block, which holds for the pixels beside it. A block copied beside pixels that `orient`
+turned would have a viewer turn them twice; `setOrientation` sets the tag to `.normal`, in place. Nothing does so
+unasked, since an encoder cannot tell whether its pixels were turned.
+
+## GIF written
+
+The encoder is given whole pictures and works out what changed. A frame is the rectangle around the changes, and the
+pixels in it that did not change are clear, so what is under them shows: runs of one index are what LZW packs best. A
+drawn pixel is cleared only by the disposal of the frame that drew it, which stands before that frame's pixels, so a
+frame is held until the next one is known. A frame has the first one's palette where that holds its colours, else its
+own; one of more than 256 colours is quantized. A frame ends at the hundredth of a second nearest its time, so sixty a
+second keep their length. Colours are kept exactly wherever a frame has no more than its palette holds.
+
+## WebP written
+
+Lossless alone, from 8-bit pixels, the colour of clear ones kept. The transforms are chosen by estimate: a palette for
+256 colours or fewer, two to eight pixels to one where they are few; else green taken from red and blue, a predictor
+for each tile and cross-colour. Matches come from hash chains, and are parsed by what each symbol costs. Tiles share
+prefix codes where theirs are alike enough. `.fast` leaves out what takes longest; `.small` writes each choice whole and
+keeps the smallest, the default's among them. Every estimate is in whole numbers, so a file has the same bytes from
+every target. The image is in memory whole, as is its file, whose size stands before it.
+
 ## The plain formats
 
 BMP, TGA, QOI and PNM are one thing four times: a header, then rows, each decoded from the bytes after the last.
@@ -160,9 +191,9 @@ a stream shows too late; `tga.signed` looks for it in a whole file.
   with the whole of it.
 - `frames` (2^16; the pictures of an ICO too), and `scans` (64 JPEG scans, sequential or progressive, charged
   as each `SOS` is read, since a scan of a few bytes can touch every coefficient).
-- `metadata` (16 MiB): the ICC profile and EXIF read, which the decoder keeps for `info`. A PNG's profile is
-  held to it as it inflates, so a small file cannot inflate a large one, and each eXIf chunk by its length; a
-  JPEG's APP1 and APP2 segments all together. A WebP's are borrowed from the file, which `memory` holds.
+- `metadata` (16 MiB): the ICC profile, EXIF, XMP and texts read, which the decoder keeps for `info`. A PNG's profile is
+  held to it as it inflates, so a small file cannot inflate a large one, and each eXIf chunk by its length; its
+  texts and XMP all together, inflated; a JPEG's APP1 and APP2 segments all together. A WebP's are borrowed from the file, which `memory` holds.
 
 ## Io and cancellation
 
@@ -191,7 +222,9 @@ VP8L's coded image, does so once, for the image that picks its codes.
 PngSuite decodes to Wuffs's pixels bit for bit, or is refused where its name says it should be. Wuffs's test
 GIFs composite frame for frame as Wuffs composites them. JPEG decodes to libjpeg-turbo's samples bit for bit,
 and encodes to libjpeg-turbo's files byte for byte. WebP lossless and lossy decode to libwebp's pixels bit for
-bit, and its animations frame for frame as WebPAnimDecoder composites them. The plain formats are held to files
+bit, and its animations frame for frame as WebPAnimDecoder composites them. What the GIF and WebP encoders write is
+read back by those decoders to the pixels given: any picture and animation the tests make up, and the corpora written
+again. The plain formats are held to files
 worked out by hand from their specifications, and to round trips. The decoders' properties run under Zig's
 fuzzer nightly.
 

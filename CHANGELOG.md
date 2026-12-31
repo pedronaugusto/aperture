@@ -5,6 +5,25 @@ All notable changes to aperture are documented here. The format follows
 
 ## [Unreleased]
 
+### Breaking
+
+- `aperture.Format`, which is `Info.Format`, has two members more, `hdr` and `exr`, and `Diagnostic.Reason` those of
+  the two formats: a `switch` over either that names every member names these too.
+- `png.encode` and `png.Encoder.init` can fail with three errors more (`png.EncodeError`), `UnsupportedExif`,
+  `UnsupportedXmp` and `UnsupportedText`, and `jpeg.encode` with the first two (`jpeg.EncodeError`): a `switch` over
+  either that names every member names these too.
+
+### Added
+
+- `gif.encode` and `gif.Encoder`: GIF written, a still image or an animation given a whole picture at a time, each frame
+  only what changed.
+- `webp.encode`: WebP written without loss, in three modes from fast to small.
+- EXIF and XMP written into a PNG, a JPEG or a WebP (`exif` and `xmp` of their encode options), and texts into a PNG
+  (`text`). `setOrientation` sets an EXIF block's orientation.
+- `Info.xmp`, a JPEG's, a PNG's or a WebP's XMP packet, and `Info.text`, a PNG's texts in UTF-8. `png.Decoder.readRest`
+  reads those stored after the pixels.
+- `QuantizeOptions.alpha`: `.opaque_or_clear` for a palette whose entries are each opaque or clear.
+
 ### Changed
 
 - JPEG decoding transforms, upsamples and converts by vectors, to the same samples, and takes less memory: a file of one

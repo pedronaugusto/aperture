@@ -42,8 +42,19 @@ pub fn main(init: std.process.Init) !void {
 
     // Written again as a JPEG, with its own profile and density.
     // --- README:profile ---
-    try aperture.jpeg.encode(gpa, &file.writer, image.view(), .{ .icc = info.icc, .density = info.density });
+    try aperture.jpeg.encode(gpa, &file.writer, image.view(), .{ .icc = info.icc, .density = info.density, .exif = info.exif });
     // --- README:profile ---
+
+    // Two pictures as an animation, a tenth of a second each, for ever.
+    var animation: std.Io.Writer.Allocating = .init(gpa);
+    defer animation.deinit();
+    @memset(&pixels, 255);
+    // --- README:animation ---
+    var gif: aperture.gif.Encoder = try .init(gpa, &animation.writer, .{ .width = view.width, .height = view.height }, .{});
+    defer gif.deinit();
+    for ([_]aperture.View{ image.view(), view }) |picture| try gif.addFrame(picture, .{ .num = 1, .den = 10 });
+    try gif.finish();
+    // --- README:animation ---
 
     // In a plain format, straight to the writer.
     // --- README:plain ---
