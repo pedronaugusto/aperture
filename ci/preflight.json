@@ -1,5 +1,5 @@
 {
-  "site": {"description": "Image codecs for Zig: PNG, JPEG, GIF, BMP, ICO, TGA, QOI and PNM both ways, WebP decoding and lossless encoding, streaming with limits charged up front", "category": "graphics", "license": "MIT AND IJG"},
+  "site": {"description": "Image codecs for Zig: PNG, JPEG, GIF, BMP, ICO, TGA, QOI and PNM both ways, WebP decoding and lossless encoding, Radiance HDR and OpenEXR decoding, streaming with limits charged up front", "category": "graphics", "license": "MIT AND IJG"},
   "policy": "family",
   "test_dependencies": [],
   "shipped": {
@@ -39,6 +39,11 @@
     "zig build docs -- icon": {
       "source": "examples/usage.zig",
       "region": "icon",
+      "imports": []
+    },
+    "zig build docs -- light": {
+      "source": "examples/usage.zig",
+      "region": "light",
       "imports": []
     },
     "zig build docs -- animation": {

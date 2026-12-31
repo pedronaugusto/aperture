@@ -1,8 +1,9 @@
 //! aperture: image codecs. Decoders read from a `std.Io.Reader`, the
 //! header before any pixel, and charge every allocation and every unit of
 //! work to `Limits` before spending it. PNG, JPEG and GIF both ways, WebP
-//! decoded and written without loss, and the plain formats both ways; each a
-//! namespace lazy analysis drops when unused.
+//! decoded and written without loss, the plain formats both ways, and
+//! Radiance HDR and OpenEXR decoded, to light in floats; each a namespace lazy
+//! analysis drops when unused.
 
 const std = @import("std");
 const Io = std.Io;

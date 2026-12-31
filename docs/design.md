@@ -1,7 +1,7 @@
 # Design
 
 aperture is image codecs for Zig: PNG, JPEG, GIF, BMP, TGA, QOI, PNM and ICO both ways, WebP decoding and lossless
-encoding, APNG decoding, pixel conversion, scaling and palette quantization. This describes the
+encoding, APNG decoding, Radiance HDR and OpenEXR decoding, pixel conversion, scaling and palette quantization. This describes the
 implementation in this repository; change it with the code.
 
 ## Scope
@@ -19,6 +19,7 @@ In:
 - **WebP** decoding: lossy (VP8) with its alpha (`ALPH`), lossless (VP8L), animations composited. Encoding: a still
   image, lossless.
 - **BMP, TGA, QOI, PNM and ICO** both ways: what each holds is under "The plain formats".
+- **Radiance HDR and OpenEXR** decoding, to light in floats or as a screen shows it: under "Float pictures".
 - **What a file says beside its pixels:** its ICC profile, its colour space, its density, its EXIF block, its XMP
   packet and a PNG's texts, handed on; the profile, EXIF and XMP written into a PNG, a JPEG or a WebP, the density
   into the first two and a BMP, texts into a PNG.
@@ -35,7 +36,12 @@ Out, by decision:
   shown, the orientation and the density, sets the first (`setOrientation`), and hands on the bytes.
 - Drawing and GPU paths: the caller's.
 
-Not there yet: AVIF, HEIC, JPEG XL and TIFF, and writing WebP with loss or animated.
+- An OpenEXR's deep data, many samples to a pixel, which are no picture until they are composited; Radiance's XYZE, a
+  colour space that only its own tools write.
+- Tone curves, which are a look and so the renderer's, and scaling a float picture, which a GPU that takes one does.
+
+Not there yet: AVIF, HEIC, JPEG XL and TIFF, OpenEXR's DWAA and DWAB, and writing WebP with loss or animated, Radiance
+HDR and OpenEXR.
 
 ## Architecture
 
@@ -69,12 +75,12 @@ the same bytes. JPEG's transform runs in 32-bit lanes where a block's values are
 
 | Layer | Files |
 |---|---|
-| vocabulary | `pixel.zig`, `Info.zig`, `Limits.zig`, `Image.zig`, `Diagnostic.zig`, `extent.zig` |
+| vocabulary | `pixel.zig`, `Info.zig`, `Limits.zig`, `Image.zig`, `FloatImage.zig`, `Diagnostic.zig`, `extent.zig` |
 | metadata | `exif.zig`, `icc.zig` |
-| pixels | `convert.zig`, `resize.zig`, `quantize.zig`, `orient.zig` |
+| pixels | `convert.zig`, `resize.zig`, `quantize.zig`, `orient.zig`, `render.zig` |
 | frames | `Frames.zig` |
 | plain | `Source.zig`, `plain.zig`: the reader and the decoder the plain formats share |
-| codecs | `png/`, `jpeg/`, `gif/`, `webp/`, `bmp/`, `tga.zig`, `qoi.zig`, `pnm.zig`, one namespace per format |
+| codecs | `png/`, `jpeg/`, `gif/`, `webp/`, `bmp/`, `tga.zig`, `qoi.zig`, `pnm.zig`, `hdr.zig`, `exr/`, one namespace per format |
 | pictures | `ico.zig`, over PNG and BMP |
 | root | `aperture.zig`: `detect`, the one-shot `decode`, public names |
 
@@ -135,6 +141,40 @@ for each tile and cross-colour. Matches come from hash chains, and are parsed by
 prefix codes where theirs are alike enough. `.fast` leaves out what takes longest; `.small` writes each choice whole and
 keeps the smallest, the default's among them. Every estimate is in whole numbers, so a file has the same bytes from
 every target. The image is in memory whole, as is its file, whose size stands before it.
+
+## Float pictures
+
+A Radiance HDR or an OpenEXR holds light, not colour as a screen shows it: samples are linear, have no greatest value,
+and may be below zero. Such a picture is a type of its own, `FloatImage`, not formats more in `PixelFormat`. All that
+takes a `View` promises an answer for every format, by one pixel model of four 16-bit integers; a float format would
+make each clip in silence or refuse, and a caller would find out when running.
+
+- Four channels always, native floats of 16 or 32 bits, as a GPU's texture takes them. A file without alpha is opaque,
+  one of gray alone has it in all three. `pixels` is aligned to 8 by its type, and so is every row and every `crop`.
+- Alpha as the format has it: an OpenEXR's colours are multiplied by it, and stay so.
+- What the file says, unclamped: infinities, NaNs and negative samples. `rgba16f` from 32-bit samples rounds to nearest,
+  and past 65504 is infinity.
+
+`decode` gives such a file as `render` does at exposure 0, so a program that opens what it is given shows it: light
+times 2 to the exposure, clipped to 0 to 1, a NaN 0, encoded as sRGB. `decodeFloat` gives the light, and any other
+file's pixels as light too, through sRGB's curve, alpha multiplied in. `Info.colour` says what the pixels `decode` gives
+are, for these files as for others: sRGB's curve in the file's own primaries (`colour.srgb`, or `colour.srgb_curve` with
+`colour.primaries`). The light's own primaries are in `Info.float`, whose format is the one that holds the file whole.
+
+- **Radiance HDR**: any of the eight orders of rows, which is `Info.orientation`, and all three codings of a row. A sample
+  is its mantissa times its exponent's power, without the half Radiance's own tools add, as most readers have it. The
+  product of the `EXPOSURE` lines is `Decoder.exposure`, not divided out.
+- **OpenEXR**: one part or several, scan lines or the full level of tiles, half, float and 32-bit integer channels. A
+  picture is the channels R, G, B and A, or Y, or Y with RY and BY, or a channel that is alone; the first with colours
+  is the one read, any other by its part's name or its layer's (`DecodeOptions.layer`). RY and BY are stored for one
+  pixel in four: between those the colour is what lies between the four samples around it, where OpenEXR's own library
+  weighs fourteen across and down, so such a picture is close to that library's and not the same. The picture is the
+  display window: what lies outside the data window is clear, what the data window has outside it is dropped.
+  `.window = .data` gives the data window. Blocks are taken as they come, each saying where it belongs, so a table of
+  offsets that was never written costs nothing; a block given twice is `Invalid`, one that is missing `Truncated`.
+
+`Limits.pixels` holds the window asked for and the data window each. A block's unpacked size is known from the header,
+and packed bytes that are more than it, or come to other than it, are `Invalid`.
 
 ## The plain formats
 
@@ -224,7 +264,9 @@ GIFs composite frame for frame as Wuffs composites them. JPEG decodes to libjpeg
 and encodes to libjpeg-turbo's files byte for byte. WebP lossless and lossy decode to libwebp's pixels bit for
 bit, and its animations frame for frame as WebPAnimDecoder composites them. What the GIF and WebP encoders write is
 read back by those decoders to the pixels given: any picture and animation the tests make up, and the corpora written
-again. The plain formats are held to files
+again. Radiance HDR and OpenEXR decode to the floats OpenCV reads, by OpenEXR's own library, bit for bit: of files that
+library and ffmpeg wrote, in every compression aperture reads, half and float. Tiles, parts, layers and windows, which
+neither writes, are held to files made up in the tests. The plain formats are held to files
 worked out by hand from their specifications, and to round trips. The decoders' properties run under Zig's
 fuzzer nightly.
 

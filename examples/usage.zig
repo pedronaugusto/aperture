@@ -56,6 +56,19 @@ pub fn main(init: std.process.Init) !void {
     try gif.finish();
     // --- README:animation ---
 
+    // One pixel of light, of 3, 1 and a half, as a Radiance HDR has it.
+    reader = .fixed("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n\xc0\x40\x20\x82");
+    // --- README:light ---
+    var light = try aperture.decodeFloat(gpa, io, &reader, .rgba16f, .{});
+    defer light.deinit();
+    // One stop darker, half the light, into bytes of the caller's.
+    const width = light.width.raw();
+    const shown = try gpa.alloc(u8, width * light.height.raw() * 4);
+    defer gpa.free(shown);
+    try aperture.render(.{ .width = light.width, .height = light.height, .format = .rgba8, .stride = .fromRaw(width * 4), .pixels = shown }, light.view(), .{ .exposure = -1 });
+    // --- README:light ---
+    if (!std.mem.eql(u8, shown, &.{ 255, 188, 137, 255 })) return error.RoundTrip;
+
     // In a plain format, straight to the writer.
     // --- README:plain ---
     try aperture.qoi.encode(&file.writer, image.view(), .{});

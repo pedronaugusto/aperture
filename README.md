@@ -1,7 +1,7 @@
 # aperture
 
 aperture: image codecs for Zig: PNG, JPEG, GIF, BMP, ICO, TGA, QOI and PNM both ways, WebP decoding and
-lossless encoding, APNG decoding, pixel conversion, scaling and palette quantization.
+lossless encoding, APNG decoding, Radiance HDR and OpenEXR decoding, pixel conversion, scaling and palette quantization.
 Every decoder reads from a std.Io.Reader, the header before any pixel, and holds every allocation
 and every unit of work to limits charged before they are spent, so an untrusted image can't buy unbounded
 memory or time. Built on warp (zlib and LZW) and aegis.
@@ -23,6 +23,10 @@ specification's own encoder writes it; Netpbm's PBM, PGM, PPM and PAM, with samp
 maximum read; TGA, colour-mapped, true-colour or gray, run-length coded or not; and BMP, of any
 of its headers and depths, with bit masks and run-length coding read. ICO lists its pictures and
 decodes any of them, PNG or bitmap with its mask, and is written of as many as are given.
+
+Radiance HDR and OpenEXR are read as what they hold, light in 16 or 32-bit floats, or as a screen shows
+it: OpenEXR by scan lines or tiles, of any of its compressions but DWAA and DWAB, any of its parts and
+layers, to the bits OpenEXR's own library gives.
 
 ## Install
 
@@ -112,6 +116,13 @@ for (icon.pictures, 0..) |picture, i| {
     defer small.deinit();
 }
 ```
+<!-- END GENERATED -->
+
+A Radiance HDR or an OpenEXR holds light, with no greatest value. `decode` shows it as a screen
+would; `decodeFloat` gives the light itself, four floats a pixel as a GPU's texture takes them, and
+`render` shows it at any exposure:
+
+<!-- BEGIN GENERATED zig build docs -- light -->
 <!-- END GENERATED -->
 
 Write an animation, a whole picture for each frame:

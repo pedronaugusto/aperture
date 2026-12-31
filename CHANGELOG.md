@@ -15,6 +15,11 @@ All notable changes to aperture are documented here. The format follows
 
 ### Added
 
+- `hdr`: Radiance HDR read, all three codings of its rows. `detect` and `decode` know it.
+- `exr`: OpenEXR read, by scan lines or tiles, in every compression but DWAA and DWAB, any of its parts and layers.
+  `detect` and `decode` know it.
+- `FloatImage`, a picture of light in 16 or 32-bit floats, `decodeFloat`, which gives any file as one, and `render`, which
+  shows one on a screen at the exposure asked for. `Info.float` says that a file is one.
 - `gif.encode` and `gif.Encoder`: GIF written, a still image or an animation given a whole picture at a time, each frame
   only what changed.
 - `webp.encode`: WebP written without loss, in three modes from fast to small.
