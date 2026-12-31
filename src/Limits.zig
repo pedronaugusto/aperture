@@ -13,7 +13,8 @@ pub const Scan = struct {};
 
 /// Pixels in one frame (width times height).
 pixels: aegis.units.Count(Pixel, u64) = .fromRaw(1 << 28),
-/// Output pixels across every frame, composited canvases included.
+/// Output pixels across every frame, composited canvases included; of an OpenEXR
+/// the samples of all its channels, four to a pixel.
 work: aegis.units.Count(Pixel, u64) = .fromRaw(1 << 32),
 /// Every allocation together. What an animation's frame is decoded through
 /// is given back once it is composited, and an image `decode` gives once it

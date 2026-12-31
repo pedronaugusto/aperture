@@ -21,6 +21,10 @@ const flag_parts = 0x1000;
 /// The longest name, with the flag for long ones.
 const max_name = 255;
 
+/// The channels of all the parts together at the most: the layers are found by
+/// comparing each name with the others'. Compositing programs stop at 1023.
+const max_channels = 4096;
+
 pub const Sample = enum(u8) {
     uint = 0,
     half = 1,
@@ -161,7 +165,7 @@ pub fn samplesIn(at: i64, n: u32, every: u31) u64 {
     return @intCast(@divFloor(at + n - 1, every) - @divFloor(at - 1, every));
 }
 
-/// A budget the header's memory is charged to, and what a header may be at the
+/// The budget the header's memory is charged to, and what a header may be at the
 /// most.
 pub const Limits = struct {
     memory: *aegis.bounded.Budget(usize),
@@ -179,6 +183,7 @@ pub fn read(gpa: Allocator, src: *Source, limits: Limits) Error![]Part {
     if (version & 0xff != 2 or version & ~@as(u32, 0xff | flag_tiled | flag_long_names | flag_deep | flag_parts) != 0) return src.fail(error.Unsupported, .exr_header, 4);
     const many = version & flag_parts != 0;
     var parts: std.ArrayList(Part) = .empty;
+    var channels: usize = 0;
     errdefer {
         for (parts.items) |*p| p.deinit(gpa);
         parts.deinit(gpa);
@@ -192,6 +197,8 @@ pub fn read(gpa: Allocator, src: *Source, limits: Limits) Error![]Part {
         const any = try reading.attributes();
         if (!any and many and parts.items.len > 0) break;
         try reading.settle(many, version);
+        channels += reading.part.channels.len;
+        if (channels > max_channels) return src.fail(error.TooLarge, .limit, at);
         try parts.append(gpa, reading.part);
         if (!many) break;
     }

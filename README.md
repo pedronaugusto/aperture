@@ -25,8 +25,8 @@ of its headers and depths, with bit masks and run-length coding read. ICO lists 
 decodes any of them, PNG or bitmap with its mask, and is written of as many as are given.
 
 Radiance HDR and OpenEXR are read as what they hold, light in 16 or 32-bit floats, or as a screen shows
-it: OpenEXR by scan lines or tiles, of any of its compressions but DWAA and DWAB, any of its parts and
-layers, to the bits OpenEXR's own library gives.
+it: OpenEXR by scan lines or tiles, in every one of its compressions, any of its parts and layers, to
+the bits OpenEXR's own library gives, but for the rounding of DWAA's and DWAB's cosines.
 
 ## Install
 
@@ -186,6 +186,9 @@ This software is based in part on the work of the Independent JPEG Group. apertu
 decoder and encoder follow the arithmetic of the IJG's libjpeg, as libjpeg-turbo carries it, so
 that their samples and files are libjpeg-turbo's; [LICENSES/IJG.md](LICENSES/IJG.md) names what follows it and holds
 the IJG's terms.
+
+OpenEXR's PIZ, B44, DWAA and DWAB are described nowhere but in the source of
+[OpenEXR](https://openexr.com), which aperture's own code for them was written from.
 
 ## Stability
 

@@ -40,7 +40,7 @@ Out, by decision:
   colour space that only its own tools write.
 - Tone curves, which are a look and so the renderer's, and scaling a float picture, which a GPU that takes one does.
 
-Not there yet: AVIF, HEIC, JPEG XL and TIFF, OpenEXR's DWAA and DWAB, and writing WebP with loss or animated, Radiance
+Not there yet: AVIF, HEIC, JPEG XL and TIFF, and writing WebP with loss or animated, Radiance
 HDR and OpenEXR.
 
 ## Architecture
@@ -173,8 +173,14 @@ are, for these files as for others: sRGB's curve in the file's own primaries (`c
   `.window = .data` gives the data window. Blocks are taken as they come, each saying where it belongs, so a table of
   offsets that was never written costs nothing; a block given twice is `Invalid`, one that is missing `Truncated`.
 
-`Limits.pixels` holds the window asked for and the data window each. A block's unpacked size is known from the header,
-and packed bytes that are more than it, or come to other than it, are `Invalid`.
+DWAA and DWAB keep cosines, which OpenEXR's own library transforms by other instructions on each kind of processor, so
+that its last bit differs from one to another. aperture transforms by the same operations everywhere: its samples are one
+answer on every target, and all but some in a thousand are that library's; the rest are one step of the coding away.
+
+`Limits.pixels` holds the window asked for and the data window each, and `Limits.work` every channel's samples, four to
+a pixel, as a picture may bring hundreds of channels that nobody asked for. The channels of all the parts together are
+4096 at the most. A block's unpacked size is known from the header, and packed bytes that are more than it, or come to
+other than it, are `Invalid`.
 
 ## The plain formats
 
@@ -264,9 +270,9 @@ GIFs composite frame for frame as Wuffs composites them. JPEG decodes to libjpeg
 and encodes to libjpeg-turbo's files byte for byte. WebP lossless and lossy decode to libwebp's pixels bit for
 bit, and its animations frame for frame as WebPAnimDecoder composites them. What the GIF and WebP encoders write is
 read back by those decoders to the pixels given: any picture and animation the tests make up, and the corpora written
-again. Radiance HDR and OpenEXR decode to the floats OpenCV reads, by OpenEXR's own library, bit for bit: of files that
-library and ffmpeg wrote, in every compression aperture reads, half and float. Tiles, parts, layers and windows, which
-neither writes, are held to files made up in the tests. The plain formats are held to files
+again. Radiance HDR decodes to the floats OpenCV reads, and OpenEXR to those of its own library, bit for bit but for DWAA and
+DWAB: of files that library and ffmpeg wrote, by lines and tiles, in every compression, half and float. Windows, several
+parts, levels and colour at fewer pixels are held to files made up in the tests. The plain formats are held to files
 worked out by hand from their specifications, and to round trips. The decoders' properties run under Zig's
 fuzzer nightly.
 

@@ -2,29 +2,21 @@
 //! wavelet (Haar's, whole numbers), and all of it by Huffman codes.
 
 const std = @import("std");
-const Allocator = std.mem.Allocator;
-const header = @import("header.zig");
 const blocks = @import("blocks.zig");
-
-pub const Error = blocks.Error || Allocator.Error;
 
 /// A bit for each value of 16 bits.
 const Bitmap = [8192]u8;
 
 /// What a block is unpacked through beside its own size.
-pub const working = @sizeOf(Working);
-
-const Working = struct {
+pub const Working = struct {
     bitmap: Bitmap,
     values: [1 << 16]u16,
     codes: Codes,
 };
 
-/// Unpacks `in` into `out`, by way of `scratch`, both the size of the block.
-pub fn unpack(gpa: Allocator, in: []const u8, scratch: []align(2) u8, out: []u8, block: *const blocks.Block) Error!void {
+/// Unpacks `in` into `out`, by way of `samples`, both the size of the block.
+pub fn unpack(w: *Working, in: []const u8, samples: []u16, out: []u8, block: *const blocks.Block) blocks.Error!void {
     if (in.len < 4) return error.Invalid;
-    const w = try gpa.create(Working);
-    defer gpa.destroy(w);
     const least = std.mem.readInt(u16, in[0..2], .little);
     const last = std.mem.readInt(u16, in[2..4], .little);
     var at: usize = 4;
@@ -42,27 +34,25 @@ pub fn unpack(gpa: Allocator, in: []const u8, scratch: []align(2) u8, out: []u8,
     const packed_len = std.mem.readInt(u32, in[at..][0..4], .little);
     at += 4;
     if (packed_len > in.len - at) return error.Invalid;
-    const samples: []u16 = @ptrCast(scratch);
     try w.codes.unpack(in[at..][0..packed_len], samples);
 
     var start: usize = 0;
     for (block.part.channels) |c| {
-        const across: usize = @intCast(header.samplesIn(block.x, block.size[0], c.across));
-        const down: usize = @intCast(header.samplesIn(block.y, block.size[1], c.down));
+        const across, const down = block.sidesOf(c);
         // A sample of 32 bits is two values side by side, each a wavelet.
         const each = c.sample.bytes() / 2;
         for (0..each) |j| wavelet(.{ .values = samples[start..][0 .. across * down * each], .at = j, .step = each, .row = across * each, .size = .{ across, down } }, top);
         start += across * down * each;
     }
     for (samples) |*s| s.* = std.mem.nativeToLittle(u16, w.values[s.*]);
-    blocks.byRows(scratch, out, block);
+    blocks.byRows(std.mem.sliceAsBytes(samples), out, block);
 }
 
 /// The values `bitmap` has, in order, 0 always the first; the last one's number.
 fn numbered(bitmap: *const Bitmap, values: *[1 << 16]u16) u16 {
     var n: usize = 0;
     for (0..1 << 16) |v| {
-        if (v != 0 and bitmap[v >> 3] & @as(u8, 1) << @intCast(v & 7) == 0) continue;
+        if (v != 0 and bitmap[v >> 3] & (@as(u8, 1) << @intCast(v & 7)) == 0) continue;
         values[n] = @intCast(v);
         n += 1;
     }
@@ -146,7 +136,7 @@ fn large(mean: u16, difference: u16) [2]u16 {
 
 /// PIZ's Huffman codes: of up to 58 bits, for the values and, last, for a run of
 /// the one before.
-const Codes = struct {
+pub const Codes = struct {
     /// Each symbol's length, 0 for one without a code.
     lengths: [symbols]u8,
     /// Symbols by length, and in each length by number.
@@ -167,7 +157,7 @@ const Codes = struct {
     const short_run = 59;
     const long_run = 63;
 
-    fn unpack(c: *Codes, in: []const u8, out: []u16) blocks.Error!void {
+    pub fn unpack(c: *Codes, in: []const u8, out: []u16) blocks.Error!void {
         if (in.len < 20) return if (in.len == 0 and out.len == 0) {} else error.Invalid;
         const low = std.mem.readInt(u32, in[0..4], .little);
         const high = std.mem.readInt(u32, in[4..8], .little);
@@ -227,7 +217,7 @@ const Codes = struct {
         for (1..quick_bits + 1) |l| for (0..c.count[l]) |i| {
             const shift: u4 = @intCast(quick_bits - l);
             const from = @as(usize, @intCast(c.first[l] + i)) << shift;
-            @memset(c.quick[from..][0 .. @as(usize, 1) << shift], c.sorted[c.start[l] + i] << 8 | @as(u32, @intCast(l)));
+            @memset(c.quick[from..][0 .. @as(usize, 1) << shift], (c.sorted[c.start[l] + i] << 8) | @as(u32, @intCast(l)));
         };
     }
 
@@ -273,13 +263,13 @@ const Bits = struct {
         const skip: u6 = @intCast(b.at % 8);
         if (from + 9 <= b.bytes.len) {
             const eight = std.mem.readInt(u64, b.bytes[from..][0..8], .big);
-            return (eight << skip) | (@as(u64, b.bytes[from + 8]) << skip >> 8);
+            return (eight << skip) | ((@as(u64, b.bytes[from + 8]) << skip) >> 8);
         }
         var near: [9]u8 = @splat(0);
         const some = b.bytes[@min(from, b.bytes.len)..];
         @memcpy(near[0..some.len], some);
         const all = std.mem.readInt(u72, &near, .big);
-        return @truncate(all << skip >> 8);
+        return @truncate((all << skip) >> 8);
     }
 
     fn drop(b: *Bits, n: u6) blocks.Error!void {
@@ -310,7 +300,7 @@ test "bits are taken across bytes, and none past the end" {
         var at: usize = 0;
         while (at + n <= 184) : (at += n) {
             const want: u64 = @truncate(all >> @intCast(184 - at - n));
-            try testing.expectEqual(want & (@as(u64, 1) << n) - 1, try b.take(n));
+            try testing.expectEqual(want & ((@as(u64, 1) << n) - 1), try b.take(n));
         }
         if (at < 184) try testing.expectError(error.Invalid, b.take(n));
     }

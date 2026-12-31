@@ -1,4 +1,4 @@
-//! OpenEXR's blocks unpacked, all but PIZ's (piz.zig): what a block holds are
+//! OpenEXR's blocks unpacked, all but PIZ's (piz.zig) and DWAA's (dwa.zig): what a block holds are
 //! its rows, in each its channels in the order of their names, a channel's
 //! samples side by side, little-endian.
 
@@ -19,6 +19,13 @@ pub const Block = struct {
     x: i64,
     y: i64,
     size: [2]u32,
+    /// A number for each channel, for whoever unpacks the block.
+    next: []usize,
+
+    /// A channel's samples across and down.
+    pub fn sidesOf(b: *const Block, c: header.Channel) [2]usize {
+        return .{ @intCast(header.samplesIn(b.x, b.size[0], c.across)), @intCast(header.samplesIn(b.y, b.size[1], c.down)) };
+    }
 
     /// Each channel's samples in each of the rows, in the order they lie.
     pub const Runs = struct {
@@ -54,27 +61,32 @@ pub const Block = struct {
     }
 };
 
-/// Bytes in runs: a count below zero and that many bytes, or one of zero or more
-/// and the byte that one more than it have. Then as `unfiltered`.
+/// As `unrun`, then as `unfiltered`.
 pub fn rle(in: []const u8, scratch: []u8, out: []u8) Error!void {
+    try unrun(in, scratch);
+    unfiltered(scratch, out);
+}
+
+/// Bytes in runs: a count below zero and that many bytes, or one of zero or more
+/// and the byte that one more than it have; into the whole of `out`.
+pub fn unrun(in: []const u8, out: []u8) Error!void {
     var at: usize = 0;
     var i: usize = 0;
     while (i < in.len) {
         const count: i8 = @bitCast(in[i]);
         i += 1;
         const n: usize = if (count < 0) @abs(count) else @as(usize, @intCast(count)) + 1;
-        if (n > scratch.len - at or (if (count < 0) n else 1) > in.len - i) return error.Invalid;
+        if (n > out.len - at or (if (count < 0) n else 1) > in.len - i) return error.Invalid;
         if (count < 0) {
-            @memcpy(scratch[at..][0..n], in[i..][0..n]);
+            @memcpy(out[at..][0..n], in[i..][0..n]);
             i += n;
         } else {
-            @memset(scratch[at..][0..n], in[i]);
+            @memset(out[at..][0..n], in[i]);
             i += 1;
         }
         at += n;
     }
-    if (at != scratch.len) return error.Invalid;
-    unfiltered(scratch, out);
+    if (at != out.len) return error.Invalid;
 }
 
 /// One zlib stream, then as `unfiltered`.
@@ -157,8 +169,7 @@ pub fn b44(in: []const u8, scratch: []u8, out: []u8, block: *const Block) Error!
     var from: usize = 0;
     var at: usize = 0;
     for (block.part.channels) |c| {
-        const across: usize = @intCast(header.samplesIn(block.x, block.size[0], c.across));
-        const down: usize = @intCast(header.samplesIn(block.y, block.size[1], c.down));
+        const across, const down = block.sidesOf(c);
         const plane = scratch[at..][0 .. across * down * c.sample.bytes()];
         at += plane.len;
         if (c.sample != .half) {
@@ -195,17 +206,18 @@ pub fn b44(in: []const u8, scratch: []u8, out: []u8, block: *const Block) Error!
 
 /// The planes of a block's channels, one after another, as its rows.
 pub fn byRows(planes: []const u8, out: []u8, block: *const Block) void {
-    var start: usize = 0;
-    for (block.part.channels, 0..) |c, channel| {
-        var at = start;
-        var runs = block.runs();
-        while (runs.next()) |run| {
-            if (run.channel != channel) continue;
-            const n = run.samples * c.sample.bytes();
-            @memcpy(out[run.at..][0..n], planes[at..][0..n]);
-            at += n;
-        }
-        start = at;
+    const next = block.next;
+    var at: usize = 0;
+    for (block.part.channels, next) |c, *from| {
+        const across, const down = block.sidesOf(c);
+        from.* = at;
+        at += across * down * c.sample.bytes();
+    }
+    var runs = block.runs();
+    while (runs.next()) |run| {
+        const n = run.samples * block.part.channels[run.channel].sample.bytes();
+        @memcpy(out[run.at..][0..n], planes[next[run.channel]..][0..n]);
+        next[run.channel] += n;
     }
 }
 

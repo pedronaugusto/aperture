@@ -1,5 +1,7 @@
-//! OpenEXR read: the light of files OpenCV (by OpenEXR's own library) and
-//! ffmpeg wrote, bit for bit, and files made here for what those never write.
+//! OpenEXR read: the light of files that OpenEXR's own library (OpenCV's, and
+//! 3.5.5) and ffmpeg wrote, bit for bit but for DWAA and DWAB, whose cosines
+//! round otherwise from one processor to another in that library too; and files
+//! made here for what those never write.
 
 const std = @import("std");
 const testing = std.testing;
@@ -29,7 +31,7 @@ const Corpus = struct {
     }
 };
 
-test "files OpenCV and ffmpeg wrote are the light OpenEXR's library reads, bit for bit" {
+test "files OpenEXR and ffmpeg wrote are the light OpenEXR's library reads, bit for bit" {
     var corpus: Corpus = .open();
     var files: usize = 0;
     while (corpus.next()) |entry| {
@@ -37,13 +39,34 @@ test "files OpenCV and ffmpeg wrote are the light OpenEXR's library reads, bit f
         var r: std.Io.Reader = .fixed(entry.file);
         var got = try aperture.decodeFloat(testing.allocator, testing.io, &r, .rgba32f, .{});
         defer got.deinit();
+        files += 1;
+        if (std.mem.startsWith(u8, entry.name, "near ")) {
+            try expectNear(entry.verdict, &got);
+            continue;
+        }
         var digest: [32]u8 = undefined;
         std.crypto.hash.sha2.Sha256.hash(got.pixels, &digest, .{});
         var buf: [100]u8 = undefined;
-        try testing.expectEqualStrings(entry.verdict, try std.fmt.bufPrint(&buf, "{d} {d} {x}", .{ got.width.raw(), got.height.raw(), &digest }));
-        files += 1;
+        try testing.expectEqualStrings(entry.verdict, try std.mem.print(&buf, "{d} {d} {x}", .{ got.width.raw(), got.height.raw(), &digest }));
     }
-    try testing.expectEqual(@as(usize, 25), files);
+    try testing.expectEqual(@as(usize, 33), files);
+}
+
+/// The sides and the halves of a verdict are the picture's, but for a sample in
+/// a hundred that is a step of its coding away.
+fn expectNear(verdict: []const u8, got: *const aperture.FloatImage) !void {
+    try testing.expectEqual(std.mem.readInt(u32, verdict[0..4], .little), got.width.raw());
+    try testing.expectEqual(std.mem.readInt(u32, verdict[4..8], .little), got.height.raw());
+    const samples: []const f32 = @ptrCast(got.pixels);
+    var apart: usize = 0;
+    for (samples, 0..) |v, i| {
+        const want: f32 = @as(f16, @bitCast(std.mem.readInt(u16, verdict[8 + 2 * i ..][0..2], .little)));
+        if (v == want) continue;
+        apart += 1;
+        // No sample here is coded past 4, where a step is 1/512: e to 2.2 / 512.
+        try testing.expectApproxEqAbs(want, v, @max(@abs(want) * 0.006, 1e-6));
+    }
+    try testing.expect(apart * 100 <= samples.len);
 }
 
 /// An OpenEXR put together a field at a time.
@@ -285,7 +308,6 @@ test "a header that is not OpenEXR's, or asks for what is not read, is refused b
         .{ error.Unsupported, .exr_kind, 0x800, .{ .channels = &rgb, .data = one, .kind = "deepscanline", .chunks = 1 } },
         .{ error.Unsupported, .exr_kind, 0, .{ .channels = &rgb, .data = one, .kind = "hologram", .chunks = 1 } },
         .{ error.Unsupported, .exr_compression, 0, .{ .channels = &rgb, .data = one, .compression = 10, .chunks = 1 } },
-        .{ error.Unsupported, .exr_compression, 0, .{ .channels = &rgb, .data = one, .compression = 8, .chunks = 1 } },
         .{ error.Unsupported, .exr_channels, 0, .{ .channels = &.{ .{ .name = "u" }, .{ .name = "v" } }, .data = one, .chunks = 1 } },
         .{ error.Invalid, .exr_channels, 0, .{ .channels = &.{}, .data = one, .chunks = 1 } },
         .{ error.Invalid, .exr_channels, 0, .{ .channels = &.{ .{ .name = "R" }, .{ .name = "G" } }, .data = one, .chunks = 1 } },
@@ -322,6 +344,30 @@ test "a header that is not OpenEXR's, or asks for what is not read, is refused b
     }
 }
 
+test "channels past what a file may have, and more samples than the work allowed, are too large" {
+    const gpa = testing.allocator;
+    const many = try gpa.alloc(File.Channel, 4097);
+    defer gpa.free(many);
+    var names: [4097][5]u8 = undefined;
+    for (many, &names, 0..) |*c, *name, i| {
+        _ = try std.mem.print(name, "R{d:0>4}", .{i});
+        c.* = .{ .name = name };
+    }
+    for ([_]usize{ 4096, 4097 }) |n| {
+        var f: File = try .init(gpa, 0);
+        defer f.deinit();
+        try f.header(.{ .channels = many[0..n], .data = .{ 0, 0, 0, 0 }, .chunks = 1 });
+        // No picture in them, or not so far.
+        try if (n == 4096) f.expectRefused(error.Unsupported, .exr_channels) else f.expectRefused(error.TooLarge, .limit);
+    }
+    var f = try windowed(gpa, .{ 0, 0, 0, 0 });
+    defer f.deinit();
+    // Six pixels of three channels are four pixels' and a half.
+    var got = try f.decode(.{ .limits = .{ .work = .fromRaw(4) } });
+    got.deinit();
+    try testing.expectError(error.TooLarge, f.decode(.{ .limits = .{ .work = .fromRaw(3) } }));
+}
+
 test "every cut of a file is refused, and every allocation of a decode gives back what it had" {
     var f = try windowed(testing.allocator, .{ 0, 0, 1, 2 });
     defer f.deinit();
@@ -333,7 +379,7 @@ test "every cut of a file is refused, and every allocation of a decode gives bac
     f.bytes.items = whole;
     var corpus: Corpus = .open();
     while (corpus.next()) |entry| {
-        if (std.mem.find(u8, entry.name, "float") == null) continue;
+        if (std.mem.find(u8, entry.name, "float") == null and std.mem.find(u8, entry.name, "dwa") == null) continue;
         try testing.checkAllAllocationFailures(testing.allocator, struct {
             fn run(gpa: std.mem.Allocator, file: []const u8) !void {
                 var r: std.Io.Reader = .fixed(file);
@@ -350,7 +396,7 @@ fn damaged(_: void, case: *shakedown.Case) !void {
     const s = case.source;
     const gen = shakedown.gen;
     var corpus: Corpus = .open();
-    for (0..gen.intRange(s, usize, 0, 24)) |_| _ = corpus.next();
+    for (0..gen.intRange(s, usize, 0, 32)) |_| _ = corpus.next();
     var made = try windowed(testing.allocator, .{ 0, 0, 1, 2 });
     defer made.deinit();
     const file = try case.gpa.dupe(u8, if (gen.boolean(s)) corpus.next().?.file else made.bytes.items);

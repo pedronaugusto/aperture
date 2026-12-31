@@ -1,6 +1,5 @@
 //! OpenEXR, read: a picture of light, by scan lines or tiles, of one part or
-//! one of several, every compression but DWAA and DWAB; which of its layers is
-//! asked for by name. Of deep data nothing is read.
+//! one of several, in every compression; which of its layers is asked for by name. Of deep data nothing is read.
 
 const decode_ = @import("exr/decode.zig");
 
@@ -16,5 +15,6 @@ test {
     _ = @import("exr/header.zig");
     _ = @import("exr/blocks.zig");
     _ = @import("exr/piz.zig");
+    _ = @import("exr/dwa.zig");
     _ = decode_;
 }

@@ -20,6 +20,7 @@ const render = @import("../render.zig");
 const header = @import("header.zig");
 const blocks = @import("blocks.zig");
 const piz = @import("piz.zig");
+const dwa = @import("dwa.zig");
 
 pub const Window = enum {
     /// The picture as it is to be shown.
@@ -42,9 +43,9 @@ pub const Options = struct {
 pub const InitError = plain.InitError || error{OutOfMemory};
 pub const ReadError = plain.ReadError;
 
-/// The channels a picture is made of, by their places in the part: null for
-/// one the file does not have.
-const Picture = struct {
+/// Private: the channels a picture is made of, by their places in the part:
+/// null for one the file does not have.
+pub const Picture = struct {
     part: usize,
     kind: Kind,
     /// Red, green and blue; or one that is all three; or luminance, and red's
@@ -294,30 +295,51 @@ const Work = struct {
     each: [2]u32,
     /// A block packed, on its way, and unpacked, each as long as the longest.
     stored: []u8,
-    scratch: []align(2) u8,
+    scratch: []u16,
     unpacked: []u8,
     /// A row of a block as light.
     row: [][4]f32,
+    /// A number for each channel, and what the compression needs beside.
+    next_: []usize,
+    working: Working,
     /// The blocks read, by their place from left to right, then down.
-    seen: std.DynamicBitSetUnmanaged,
+    seen: std.bit_set.Dynamic,
     /// A sample for each pixel that has one, of a picture whose channels are not
     /// all whole: they are put together at the end.
     planes: ?[4][]f32 = null,
 
+    const Working = union(enum) {
+        none,
+        piz: *piz.Working,
+        dwa: *dwa.Working,
+
+        fn deinit(w: Working, gpa: Allocator) void {
+            switch (w) {
+                .none => {},
+                .piz => |p| gpa.destroy(p),
+                .dwa => |p| p.destroy(gpa),
+            }
+        }
+    };
+
     fn init(d: *Decoder, sink: render.Sink) ReadError!Work {
         const part = &d.parts[d.picture.part];
-        switch (part.compression) {
-            .dwaa, .dwab => return d.src.fail(error.Unsupported, .exr_compression, 8),
-            else => {},
-        }
         const size = part.data.size() orelse aegis.assert.never("a part's windows have sides (header.read)");
         const each: [2]u32 = if (part.tiles) |t| .{ @min(t.width, size[0]), @min(t.height, size[1]) } else .{ size[0], @min(part.compression.lines(), size[1]) };
         const count = header.across(size[0], each[0]) * header.across(size[1], each[1]);
         // The channels sampled in part begin with the window's first row, where
         // a block has most of them.
         const longest = std.math.cast(usize, part.unpacked(part.data.left, part.data.top, each)) orelse return d.src.fail(error.TooLarge, .limit, 8);
-        const more: u64 = if (part.compression == .piz) piz.working else 0;
-        var cost: u64 = @as(u64, longest) * 3 + @as(u64, each[0]) * @sizeOf([4]f32) + count / 8 + 8 + more;
+        // A picture's pixels are few to the work of one with many channels.
+        const samples = @as(u64, size[0]) * size[1] * part.channels.len;
+        if (aegis.units.Count(Limits.Pixel, u64).fromRaw(samples / 4).compare(d.options.limits.work) == .gt) return d.src.fail(error.TooLarge, .limit, 8);
+        const eights = if (part.compression == .dwaa or part.compression == .dwab) dwa.Working.eightsOf(part, each) else 0;
+        const more: u64 = switch (part.compression) {
+            .piz => @sizeOf(piz.Working),
+            .dwaa, .dwab => dwa.Working.cost(part, longest, eights),
+            else => 0,
+        };
+        var cost: u64 = @as(u64, longest) * 3 + @as(u64, each[0]) * @sizeOf([4]f32) + part.channels.len * @sizeOf(usize) + count / 8 + 8 + more;
         const whole = d.picture.kind != .luminance and for (d.picture.all()) |c| {
             if (c) |i| if (part.channels[i].across != 1 or part.channels[i].down != 1) break false;
         } else true;
@@ -329,12 +351,20 @@ const Work = struct {
         const gpa = d.gpa;
         const stored = try gpa.alloc(u8, longest);
         errdefer gpa.free(stored);
-        const scratch = try gpa.alignedAlloc(u8, .@"2", longest);
+        const scratch = try gpa.alloc(u16, longest / 2 + longest % 2);
         errdefer gpa.free(scratch);
         const unpacked = try gpa.alloc(u8, longest);
         errdefer gpa.free(unpacked);
         const row = try gpa.alloc([4]f32, each[0]);
         errdefer gpa.free(row);
+        const next_ = try gpa.alloc(usize, part.channels.len);
+        errdefer gpa.free(next_);
+        const working: Working = switch (part.compression) {
+            .piz => .{ .piz = try gpa.create(piz.Working) },
+            .dwaa, .dwab => .{ .dwa = try .create(gpa, part, longest, @intCast(eights)) },
+            else => .none,
+        };
+        errdefer working.deinit(gpa);
         var w: Work = .{
             .d = d,
             .part = part,
@@ -345,6 +375,8 @@ const Work = struct {
             .scratch = scratch,
             .unpacked = unpacked,
             .row = row,
+            .next_ = next_,
+            .working = working,
             .seen = try .initEmpty(gpa, @intCast(count)),
         };
         errdefer w.seen.deinit(gpa);
@@ -364,6 +396,8 @@ const Work = struct {
         gpa.free(w.scratch);
         gpa.free(w.unpacked);
         gpa.free(w.row);
+        gpa.free(w.next_);
+        w.working.deinit(gpa);
         w.seen.deinit(gpa);
         if (w.planes) |planes| for (planes) |p| gpa.free(p);
         w.* = undefined;
@@ -424,7 +458,7 @@ const Work = struct {
         if (len > size) return src.fail(error.Invalid, .exr_block, at);
         const stored = w.stored[0..len];
         try src.take(stored);
-        const scratch = w.scratch[0..size];
+        const scratch = std.mem.sliceAsBytes(w.scratch)[0..size];
         const out = w.unpacked[0..size];
         // One that packing would make no shorter is stored as it is.
         if (len == size) {
@@ -435,14 +469,11 @@ const Work = struct {
             .none => error.Invalid,
             .rle => blocks.rle(stored, scratch, out),
             .zips, .zip => blocks.zip(stored, scratch, out),
-            .piz => piz.unpack(w.d.gpa, stored, scratch, out, &block),
+            .piz => piz.unpack(w.working.piz, stored, w.scratch[0 .. size / 2], out, &block),
             .pxr24 => blocks.pxr24(stored, scratch, out, &block),
             .b44, .b44a => blocks.b44(stored, scratch, out, &block),
-            .dwaa, .dwab => aegis.assert.never("refused before a block is read (init)"),
-        }) catch |err| return switch (err) {
-            error.Invalid => src.fail(error.Invalid, .pixel_data, at),
-            error.OutOfMemory => error.OutOfMemory,
-        };
+            .dwaa, .dwab => dwa.unpack(w.working.dwa, stored, scratch, out, &block),
+        }) catch return src.fail(error.Invalid, .pixel_data, at);
         return block;
     }
 
@@ -468,6 +499,7 @@ const Work = struct {
             .x = @as(i64, w.part.data.left) + left,
             .y = @as(i64, w.part.data.top) + top,
             .size = .{ @min(w.each[0], w.size[0] - left), @min(w.each[1], w.size[1] - top) },
+            .next = w.next_,
         };
     }
 
@@ -508,7 +540,7 @@ const Work = struct {
     /// Row `y` of `block` into the sink, as far as the window shows it.
     fn put(w: *const Work, block: *const blocks.Block, y: u32, row: []const [4]f32) void {
         const down = block.y + y - w.d.origin[1];
-        if (down < 0 or down >= w.d.height.raw()) return;
+        if (down < 0 or down >= w.d.height.widen(i64)) return;
         const from = block.x - w.d.origin[0];
         const skipped: usize = @intCast(@max(0, -from));
         const end = @min(from + @as(i64, @intCast(row.len)), w.d.width.raw());
@@ -524,7 +556,7 @@ const Work = struct {
         const planes = w.planes.?;
         const picture = w.d.picture;
         const weights = luminance(w.part.primaries);
-        const whole: blocks.Block = .{ .part = w.part, .x = w.part.data.left, .y = w.part.data.top, .size = w.size };
+        const whole: blocks.Block = .{ .part = w.part, .x = w.part.data.left, .y = w.part.data.top, .size = w.size, .next = w.next_ };
         var x0: u32 = 0;
         for (0..w.size[1]) |y| {
             if (y % 64 == 0) try io.checkCancel();
