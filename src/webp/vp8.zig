@@ -153,37 +153,37 @@ const Bool = struct {
 
 // Intra modes, as libwebp numbers them; the 16x16 and chroma modes share
 // the first four, and DC has three more for a missing edge.
-const dc_pred = 0;
-const tm_pred = 1;
-const ve_pred = 2;
-const he_pred = 3;
-const rd_pred = 4;
-const vr_pred = 5;
-const ld_pred = 6;
-const vl_pred = 7;
-const hd_pred = 8;
-const hu_pred = 9;
+pub const dc_pred = 0;
+pub const tm_pred = 1;
+pub const ve_pred = 2;
+pub const he_pred = 3;
+pub const rd_pred = 4;
+pub const vr_pred = 5;
+pub const ld_pred = 6;
+pub const vl_pred = 7;
+pub const hd_pred = 8;
+pub const hu_pred = 9;
 const dc_no_top = 4;
 const dc_no_left = 5;
 const dc_no_top_left = 6;
 
 /// libwebp's work buffer: rows of 32, the luma block at row 1 column 8
 /// with the samples above and left of it, then the two chroma blocks.
-const bps = 32;
-const work_size = bps * 17 + bps * 9;
-const y_off = bps * 1 + 8;
-const u_off = y_off + bps * 16 + bps;
-const v_off = u_off + 16;
+pub const bps = 32;
+pub const work_size = bps * 17 + bps * 9;
+pub const y_off = bps * 1 + 8;
+pub const u_off = y_off + bps * 16 + bps;
+pub const v_off = u_off + 16;
 
-const scan = blk: {
+pub const scan = blk: {
     var s: [16]u16 = undefined;
     for (0..16) |n| s[n] = (n % 4) * 4 + (n / 4) * 4 * bps;
     break :blk s;
 };
 
-const zigzag = [16]u8{ 0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15 };
-const bands = [17]u8{ 0, 1, 2, 3, 6, 4, 5, 6, 6, 6, 6, 6, 6, 6, 6, 7, 0 };
-const cat3456 = [4][]const u8{
+pub const zigzag = [16]u8{ 0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15 };
+pub const bands = [17]u8{ 0, 1, 2, 3, 6, 4, 5, 6, 6, 6, 6, 6, 6, 6, 6, 7, 0 };
+pub const cat3456 = [4][]const u8{
     &.{ 173, 148, 140 },
     &.{ 176, 155, 140, 135 },
     &.{ 180, 157, 141, 134, 130 },
@@ -819,7 +819,7 @@ const Row = struct {
 };
 
 /// libwebp's CheckMode: DC without the edges the frame lacks.
-fn checkMode(mb_x: usize, mb_y: usize, mode: u8) u8 {
+pub fn checkMode(mb_x: usize, mb_y: usize, mode: u8) u8 {
     if (mode != dc_pred) return mode;
     if (mb_x == 0) return if (mb_y == 0) dc_no_top_left else dc_no_left;
     return if (mb_y == 0) dc_no_top else dc_pred;
@@ -850,7 +850,7 @@ fn fill(b: *[work_size]u8, at: usize, size: usize, v: u8) void {
     for (0..size) |y| @memset(b[at + y * bps ..][0..size], v);
 }
 
-fn predict16(b: *[work_size]u8, at: usize, mode: u8) void {
+pub fn predict16(b: *[work_size]u8, at: usize, mode: u8) void {
     switch (mode) {
         dc_pred => {
             var dc: u32 = 16;
@@ -875,7 +875,7 @@ fn predict16(b: *[work_size]u8, at: usize, mode: u8) void {
     }
 }
 
-fn predict8(b: *[work_size]u8, at: usize, mode: u8) void {
+pub fn predict8(b: *[work_size]u8, at: usize, mode: u8) void {
     switch (mode) {
         dc_pred => {
             var dc: u32 = 8;
@@ -909,7 +909,7 @@ const Cells = struct {
     }
 };
 
-fn predict4(b: *[work_size]u8, at: usize, mode: u8) void {
+pub fn predict4(b: *[work_size]u8, at: usize, mode: u8) void {
     const top = at - bps;
     // Above (A to H, H four past the block), above-left (X), left (I to L).
     const a: u32 = b[top];
@@ -1026,7 +1026,7 @@ fn store(b: *[work_size]u8, at: usize, v: i32) void {
 
 /// libwebp's TransformOne: the inverse DCT of `in` added to the 4x4 block
 /// at `at`.
-fn transformOne(in: *const [16]i16, b: *[work_size]u8, at: usize) void {
+pub fn transformOne(in: *const [16]i16, b: *[work_size]u8, at: usize) void {
     var c: [16]i32 = undefined;
     for (0..4) |i| {
         const in0: i32 = in[i];
@@ -1101,7 +1101,7 @@ fn transformUv(bits: u32, in: *const [64]i16, b: *[work_size]u8, at: usize) void
 
 /// libwebp's TransformWHT: the second-order block's inverse into each luma
 /// block's DC.
-fn wht(in: *const [16]i16, out: *[384]i16) void {
+pub fn wht(in: *const [16]i16, out: *[384]i16) void {
     var tmp: [16]i32 = undefined;
     for (0..4) |i| {
         const a0 = @as(i32, in[0 + i]) + in[12 + i];

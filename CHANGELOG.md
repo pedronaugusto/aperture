@@ -24,7 +24,8 @@ All notable changes to aperture are documented here. The format follows
   shows one on a screen at the exposure asked for. `Info.float` says that a file is one.
 - `gif.encode` and `gif.Encoder`: GIF written, a still image or an animation given a whole picture at a time, each frame
   only what changed.
-- `webp.encode`: WebP written without loss, in three modes from fast to small.
+- `webp.encode` and `webp.Encoder`: WebP written, a still image or an animation given a whole picture at a time,
+  without loss or at a `quality`, in three modes from fast to small.
 - EXIF and XMP written into a PNG, a JPEG or a WebP (`exif` and `xmp` of their encode options), and texts into a PNG
   (`text`). `setOrientation` sets an EXIF block's orientation.
 - `Info.xmp`, a JPEG's, a PNG's or a WebP's XMP packet, and `Info.text`, a PNG's texts in UTF-8. `png.Decoder.readRest`

@@ -1,8 +1,7 @@
 //! aperture: image codecs. Decoders read from a `std.Io.Reader`, the
 //! header before any pixel, and charge every allocation and every unit of
-//! work to `Limits` before spending it. PNG, JPEG and GIF both ways, WebP
-//! decoded and written without loss, the plain formats both ways, and
-//! Radiance HDR and OpenEXR both ways, as light in floats; each a namespace
+//! work to `Limits` before spending it. PNG, JPEG, GIF and WebP both
+//! ways, the plain formats both ways, and Radiance HDR and OpenEXR both ways, as light in floats; each a namespace
 //! lazy analysis drops when unused.
 
 const std = @import("std");
@@ -39,7 +38,7 @@ pub const png = @import("png.zig");
 pub const gif = @import("gif.zig");
 /// JPEG, both ways.
 pub const jpeg = @import("jpeg.zig");
-/// WebP, decoded, and written without loss.
+/// WebP, both ways.
 pub const webp = @import("webp.zig");
 /// BMP, both ways.
 pub const bmp = @import("bmp.zig");

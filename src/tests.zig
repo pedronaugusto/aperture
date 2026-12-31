@@ -11,6 +11,8 @@ test {
     _ = @import("testing/jpeg_encode_test.zig");
     _ = @import("testing/webp_test.zig");
     _ = @import("testing/webp_encode_test.zig");
+    _ = @import("testing/webp_lossy_test.zig");
+    _ = @import("testing/webp_animation_test.zig");
     _ = @import("testing/metadata_test.zig");
     _ = @import("testing/plain_test.zig");
     _ = @import("testing/qoi_test.zig");

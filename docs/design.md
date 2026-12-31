@@ -1,7 +1,7 @@
 # Design
 
-aperture is image codecs for Zig: PNG, JPEG, GIF, BMP, TGA, QOI, PNM, ICO, Radiance HDR and OpenEXR both ways, WebP
-decoding and lossless encoding, APNG decoding, pixel conversion, scaling and palette quantization. This describes the
+aperture is image codecs for Zig: PNG, JPEG, GIF, WebP, BMP, TGA, QOI, PNM, ICO, Radiance HDR and OpenEXR both ways,
+APNG decoding, pixel conversion, scaling and palette quantization. This describes the
 implementation in this repository; change it with the code.
 
 ## Scope
@@ -17,7 +17,7 @@ In:
 - **GIF** both ways: every frame composited with its disposal and transparency, delays, the loop count; a still
   image or an animation written.
 - **WebP** decoding: lossy (VP8) with its alpha (`ALPH`), lossless (VP8L), animations composited. Encoding: a still
-  image, lossless.
+  image or an animation, lossless or lossy, the alpha of either exact.
 - **BMP, TGA, QOI, PNM and ICO** both ways: what each holds is under "The plain formats".
 - **Radiance HDR and OpenEXR** both ways, read to light in floats or as a screen shows it: under "Float pictures".
 - **What a file says beside its pixels:** its ICC profile, its colour space, its density, its EXIF block, its XMP
@@ -40,7 +40,7 @@ Out, by decision:
   colour space that only its own tools write.
 - Tone curves, which are a look and so the renderer's, and scaling a float picture, which a GPU that takes one does.
 
-Not there yet: AVIF, HEIC, JPEG XL and TIFF, and writing WebP with loss or animated.
+Not there yet: AVIF, HEIC, JPEG XL and TIFF.
 
 ## Architecture
 
@@ -134,12 +134,28 @@ second keep their length. Colours are kept exactly wherever a frame has no more 
 
 ## WebP written
 
-Lossless alone, from 8-bit pixels, the colour of clear ones kept. The transforms are chosen by estimate: a palette for
+From 8-bit pixels, without loss unless a quality is asked for. The image is in memory whole, as is its file, whose size
+stands before it. Every estimate below is in whole numbers, so a file has the same bytes from every target.
+
+**Without loss**, the colour of clear pixels is kept. The transforms are chosen by estimate: a palette for
 256 colours or fewer, two to eight pixels to one where they are few; else green taken from red and blue, a predictor
 for each tile and cross-colour. Matches come from hash chains, and are parsed by what each symbol costs. Tiles share
 prefix codes where theirs are alike enough. `.fast` leaves out what takes longest; `.small` writes each choice whole and
-keeps the smallest, the default's among them. Every estimate is in whole numbers, so a file has the same bytes from
-every target. The image is in memory whole, as is its file, whose size stands before it.
+keeps the smallest, the default's among them.
+
+**With loss**, a picture is a VP8 key frame and, where a pixel is not opaque, an `ALPH` chunk that has the alpha without
+loss. The quality is `cwebp`'s number: the quantizer it gives. Each macroblock is predicted in every way, the
+coefficients quantized and turned back as the decoder will have them, and the way is taken whose squares lost and bits
+spent come to least; the bits are counted by what the rows before have shown, and written by the probabilities of the
+whole frame. Macroblocks fall into four segments by how busy they are, the even ones with finer steps. `.fast` picks the
+prediction before any coefficient; `.small` chooses twice, the second time by the whole frame's counts, and weighs every
+level of a block against the cost of the next. Clear pixels take the colour near them. A picture's modes must fit the
+19 bits of their length: one of so many macroblocks that they do not is chosen again with fewer kinds of them.
+
+**An animation** is given whole pictures. A frame is the rectangle that changed, put in place of what was there, so
+no frame needs a disposal; without loss, it is drawn over instead, its unchanged pixels clear, where that is smaller. With
+loss a pixel that does not change keeps what an earlier frame left. A frame ends at the thousandth of a second nearest its
+time.
 
 ## Float pictures
 
@@ -275,9 +291,9 @@ VP8L's coded image, does so once, for the image that picks its codes.
 PngSuite decodes to Wuffs's pixels bit for bit, or is refused where its name says it should be. Wuffs's test
 GIFs composite frame for frame as Wuffs composites them. JPEG decodes to libjpeg-turbo's samples bit for bit,
 and encodes to libjpeg-turbo's files byte for byte. WebP lossless and lossy decode to libwebp's pixels bit for
-bit, and its animations frame for frame as WebPAnimDecoder composites them. What the GIF and WebP encoders write is
+bit, and its animations frame for frame as WebPAnimDecoder composites them. What the GIF encoder and the lossless WebP one write is
 read back by those decoders to the pixels given: any picture and animation the tests make up, and the corpora written
-again. Radiance HDR decodes to the floats OpenCV reads, and OpenEXR to those of its own library, bit for bit but for DWAA and
+again. A WebP with loss is held to its size, its exact alpha, and a greatest distance from the pixels given. Radiance HDR decodes to the floats OpenCV reads, and OpenEXR to those of its own library, bit for bit but for DWAA and
 DWAB: of files that library and ffmpeg wrote, by lines and tiles, in every compression, half and float. Windows, several
 parts, levels and colour at fewer pixels are held to files made up in the tests. What is written is read back by those
 decoders to the same floats, or for an HDR the nearest it has. The plain formats are held to files

@@ -1,7 +1,7 @@
 # aperture
 
-aperture: image codecs for Zig: PNG, JPEG, GIF, BMP, ICO, TGA, QOI, PNM, Radiance HDR and OpenEXR both
-ways, WebP decoding and lossless encoding, APNG decoding, pixel conversion, scaling and palette quantization.
+aperture: image codecs for Zig: PNG, JPEG, GIF, WebP, BMP, ICO, TGA, QOI, PNM, Radiance HDR and OpenEXR
+both ways, APNG decoding, pixel conversion, scaling and palette quantization.
 Every decoder reads from a std.Io.Reader, the header before any pixel, and holds every allocation
 and every unit of work to limits charged before they are spent, so an untrusted image can't buy unbounded
 memory or time. Built on warp (zlib and LZW) and aegis.
@@ -14,7 +14,8 @@ written as a still image or an animation, each frame only what changed.
 JPEG decodes baseline, extended and progressive files (gray, YCbCr, RGB, CMYK, YCCK, restart
 intervals) to libjpeg-turbo's samples bit for bit. WebP decodes lossless and lossy images (with
 their alpha) to libwebp's pixels bit for bit, and its animations frame for frame as
-WebPAnimDecoder composites them, and is written without loss. JPEG encodes gray, 4:4:4 and 4:2:0 at any quality, with the
+WebPAnimDecoder composites them, and is written as an image or an animation, without loss or at a
+quality. JPEG encodes gray, 4:4:4 and 4:2:0 at any quality, with the
 standard Huffman tables, optimized ones or progressive scans, to libjpeg-turbo's files byte for
 byte.
 
@@ -124,11 +125,26 @@ would; `decodeFloat` gives the light itself, four floats a pixel as a GPU's text
 `render` shows it at any exposure:
 
 <!-- BEGIN GENERATED zig build docs -- light -->
+```zig
+var light = try aperture.decodeFloat(gpa, io, &reader, .rgba16f, .{});
+defer light.deinit();
+// One stop darker, half the light, into bytes of the caller's.
+const width = light.width.raw();
+const shown = try gpa.alloc(u8, width * light.height.raw() * 4);
+defer gpa.free(shown);
+try aperture.render(.{ .width = light.width, .height = light.height, .format = .rgba8, .stride = .fromRaw(width * 4), .pixels = shown }, light.view(), .{ .exposure = -1 });
+```
 <!-- END GENERATED -->
 
 Write an animation, a whole picture for each frame:
 
 <!-- BEGIN GENERATED zig build docs -- animation -->
+```zig
+var gif: aperture.gif.Encoder = try .init(gpa, &animation.writer, .{ .width = view.width, .height = view.height }, .{});
+defer gif.deinit();
+for ([_]aperture.View{ image.view(), view }) |picture| try gif.addFrame(picture, .{ .num = 1, .den = 10 });
+try gif.finish();
+```
 <!-- END GENERATED -->
 
 Read what a file says of itself without decoding a pixel: its size, how it is to be turned, its
@@ -150,7 +166,7 @@ with: one for another colour space than theirs is `UnsupportedProfile`. Where `o
 
 <!-- BEGIN GENERATED zig build docs -- profile -->
 ```zig
-try aperture.jpeg.encode(gpa, &file.writer, image.view(), .{ .icc = info.icc, .density = info.density });
+try aperture.jpeg.encode(gpa, &file.writer, image.view(), .{ .icc = info.icc, .density = info.density, .exif = info.exif });
 ```
 <!-- END GENERATED -->
 
