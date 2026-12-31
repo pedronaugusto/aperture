@@ -25,6 +25,7 @@ pub const max_payload: u32 = std.math.maxInt(u32) - 8 - 1;
 
 pub const flag_animation = 0x02;
 pub const flag_icc = 0x20;
+pub const flag_alpha = 0x10;
 
 /// A still image's container: its bitstream, the chunks before it, and the
 /// block of its first EXIF chunk, before the image or after.

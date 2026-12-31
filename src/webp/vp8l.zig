@@ -187,13 +187,18 @@ fn build(lengths: []const u8, room: []u16) ?Code {
     return c;
 }
 
-const literal_codes = 256;
-const length_codes = 24;
-const distance_codes = 40;
-const code_length_order = [19]u8{ 17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+/// The symbols of a green code before those of the colour cache, and of a
+/// distance code.
+pub const literal_codes = 256;
+pub const length_codes = 24;
+pub const distance_codes = 40;
+/// The largest colour cache, in bits.
+pub const max_cache_bits = 11;
+/// The order a code of code lengths has its own in.
+pub const code_length_order = [19]u8{ 17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
 
 /// The 2D distance codes' (dy, 8 - dx), as libwebp's kCodeToPlane packs them.
-const code_to_plane = [120]u8{
+pub const code_to_plane = [120]u8{
     0x18, 0x07, 0x17, 0x19, 0x28, 0x06, 0x27, 0x29, 0x16, 0x1a,
     0x26, 0x2a, 0x38, 0x05, 0x37, 0x39, 0x15, 0x1b, 0x36, 0x3a,
     0x25, 0x2b, 0x48, 0x04, 0x47, 0x49, 0x14, 0x1c, 0x35, 0x3b,
@@ -212,8 +217,11 @@ const code_to_plane = [120]u8{
 /// blue, alpha, distance.
 const Group = [5]Code;
 
+/// A transform, by its number in the stream.
+pub const Kind = enum(u2) { predictor, cross_colour, subtract_green, colour_indexing };
+
 const Transform = struct {
-    kind: enum(u2) { predictor, cross_colour, subtract_green, colour_indexing },
+    kind: Kind,
     /// The width the transform's output has (its input's, but for colour
     /// indexing, which packs pixels).
     width: u32,
@@ -223,7 +231,8 @@ const Transform = struct {
     data: []u32 = &.{},
 };
 
-fn subsample(size: u32, bits: u5) u32 {
+/// The tiles of `1 << bits` pixels that cover `size`.
+pub fn subsample(size: u32, bits: u5) u32 {
     return @intCast((@as(u64, size) + (@as(u64, 1) << bits) - 1) >> bits);
 }
 
@@ -366,7 +375,7 @@ pub const Decoder = struct {
         var cache_bits: u5 = 0;
         if (d.bits.read(1) == 1) {
             const b = d.bits.read(4);
-            if (b < 1 or b > 11) return d.invalid();
+            if (b < 1 or b > max_cache_bits) return d.invalid();
             cache_bits = @intCast(b);
         }
         var meta_bits: u5 = 0;
@@ -598,7 +607,8 @@ pub const Decoder = struct {
     }
 };
 
-fn hash(argb: u32, bits: u5) usize {
+/// A colour's place in a cache of `1 << bits`.
+pub fn hash(argb: u32, bits: u5) usize {
     return (argb *% 0x1e35a7bd) >> @intCast(@as(u6, 32) - bits);
 }
 
@@ -611,7 +621,8 @@ fn planeDistance(width: u32, code: u32) u32 {
     return if (dist >= 1) @intCast(dist) else 1;
 }
 
-fn delta(pred: i8, colour: i8) i32 {
+/// What cross-colour adds to a channel for another of it.
+pub fn delta(pred: i8, colour: i8) i32 {
     return (@as(i32, pred) * colour) >> 5;
 }
 
@@ -662,6 +673,30 @@ fn select(a: u32, b: u32, c: u32) u32 {
     return if (pa_minus_pb <= 0) a else b;
 }
 
+/// The pixels before one that predict it: on its left, above it, and above to
+/// the left and to the right.
+pub const Neighbours = struct { l: u32, t: u32, tl: u32, tr: u32 };
+
+/// The pixel that predictor `mode` makes of `n` (14 and 15 as 0).
+pub inline fn predicted(mode: u4, n: Neighbours) u32 {
+    return switch (mode) {
+        1 => n.l,
+        2 => n.t,
+        3 => n.tr,
+        4 => n.tl,
+        5 => average2(average2(n.l, n.tr), n.t),
+        6 => average2(n.l, n.tl),
+        7 => average2(n.l, n.t),
+        8 => average2(n.tl, n.t),
+        9 => average2(n.t, n.tr),
+        10 => average2(average2(n.l, n.tl), average2(n.t, n.tr)),
+        11 => select(n.t, n.l, n.tl),
+        12 => clampedFull(n.l, n.t, n.tl),
+        13 => clampedHalf(n.l, n.t, n.tl),
+        0, 14, 15 => 0xff000000,
+    };
+}
+
 /// The predictor transform undone: the first pixel from opaque black, the
 /// rest of the first row from the left, the first column from above, and
 /// every other pixel by its tile's mode (14 and 15 as 0).
@@ -673,30 +708,10 @@ fn predict(data: []u32, w: u32, height: u32, bits: u5, modes: []const u32) void 
             (if (x == 0) 0xff000000 else data[i - 1])
         else if (x == 0)
             data[i - w]
-        else blk: {
-            const l = data[i - 1];
-            const t = data[i - w];
-            const tl = data[i - w - 1];
+        else
             // Top-right of the last column is the row's first pixel, as
             // libwebp reads it from memory.
-            const tr = data[i - w + 1];
-            break :blk switch ((modes[(y >> bits) * tiles + (x >> bits)] >> 8) & 0xf) {
-                1 => l,
-                2 => t,
-                3 => tr,
-                4 => tl,
-                5 => average2(average2(l, tr), t),
-                6 => average2(l, tl),
-                7 => average2(l, t),
-                8 => average2(tl, t),
-                9 => average2(t, tr),
-                10 => average2(average2(l, tl), average2(t, tr)),
-                11 => select(t, l, tl),
-                12 => clampedFull(l, t, tl),
-                13 => clampedHalf(l, t, tl),
-                else => 0xff000000,
-            };
-        };
+            predicted(@intCast((modes[(y >> bits) * tiles + (x >> bits)] >> 8) & 0xf), .{ .l = data[i - 1], .t = data[i - w], .tl = data[i - w - 1], .tr = data[i - w + 1] });
         data[i] = addPixels(data[i], pred);
     };
 }

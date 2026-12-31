@@ -23,10 +23,11 @@ pub const layers: []const gantry.rules.Layer = &.{
     .{ .name = "jpeg", .patterns = &.{"src/jpeg.zig"} },
     .{ .name = "webp tables", .patterns = &.{"src/webp/vp8/tables.zig"} },
     .{ .name = "webp parts", .patterns = &.{ "src/webp/vp8l.zig", "src/webp/vp8.zig" } },
+    .{ .name = "webp bitstreams written", .patterns = &.{"src/webp/vp8l/encode.zig"} },
     .{ .name = "webp alpha", .patterns = &.{"src/webp/alpha.zig"} },
     .{ .name = "webp container", .patterns = &.{"src/webp/container.zig"} },
     .{ .name = "webp demux", .patterns = &.{"src/webp/demux.zig"} },
-    .{ .name = "webp codecs", .patterns = &.{"src/webp/decode.zig"} },
+    .{ .name = "webp codecs", .patterns = &.{ "src/webp/decode.zig", "src/webp/encode.zig" } },
     .{ .name = "webp", .patterns = &.{"src/webp.zig"} },
     .{ .name = "public", .patterns = &.{"src/aperture.zig"} },
 };
@@ -96,6 +97,8 @@ pub const required = [_][]const u8{
     "src/webp/container.zig",
     "src/webp/demux.zig",
     "src/webp/decode.zig",
+    "src/webp/vp8l/encode.zig",
+    "src/webp/encode.zig",
     "src/webp.zig",
     "src/aperture.zig",
 };
